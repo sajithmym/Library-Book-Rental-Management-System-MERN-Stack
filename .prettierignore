@@ -1,0 +1,7 @@
+library-assignment-guides/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+package-lock.json
