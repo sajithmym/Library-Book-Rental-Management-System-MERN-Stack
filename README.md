@@ -3,6 +3,10 @@
 Browse the catalog, rent books in a demo checkout, and view your rental
 history. Confirmation emails go to a local inbox called Mailpit.
 
+To understand the code, read the [technology and architecture guide](ARCHITECTURE.md).
+It maps the project folders and follows a rental from the React form to
+MongoDB and the confirmation email.
+
 ## Quick start
 
 Use these steps on Windows, macOS, or Linux. Run project commands from the
