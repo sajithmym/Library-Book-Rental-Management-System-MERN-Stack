@@ -14,7 +14,7 @@ export function EmptyState({
   action,
 }: EmptyStateProps) {
   return (
-    <div className="flex items-center gap-4 rounded-panel border border-line bg-surface p-4 sm:p-6">
+    <div className="flex items-start gap-4 rounded-panel border border-dashed border-control-line bg-surface p-5 sm:items-center sm:p-6">
       {icon && (
         <span
           className="grid size-11 shrink-0 place-items-center rounded-control bg-brand-subtle text-brand"

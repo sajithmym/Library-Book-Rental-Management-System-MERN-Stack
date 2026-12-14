@@ -1,4 +1,4 @@
-import readingRoom from '../assets/reading-room.webp';
+import libraryStillLife from '../assets/library-still-life.webp';
 import { Container } from '../components/layout/Container';
 import { BookMark } from '../components/ui/BookMark';
 import { buttonStyles } from '../components/ui/button.styles';
@@ -11,20 +11,22 @@ export function LibraryPage() {
   return (
     <>
       <section
-        className="border-b border-line bg-feature"
+        className="border-b border-line"
         aria-labelledby="library-heading"
       >
-        <Container className="grid items-center gap-8 py-8 md:grid-cols-[minmax(0,9fr)_minmax(0,11fr)] md:gap-12 md:py-12 lg:gap-20 lg:py-18">
+        <Container className="grid items-center gap-8 py-9 md:grid-cols-[minmax(0,4fr)_minmax(0,5fr)] md:gap-12 md:py-14 lg:gap-18">
           <div>
             <h1
-              className="max-w-[11ch] font-heading text-display leading-none tracking-display text-brand"
+              className="font-heading text-display leading-none tracking-display"
               id="library-heading"
             >
-              Explore the library
+              {uiText.library.titleStart}{' '}
+              <em className="block font-normal text-brand">
+                {uiText.library.titleEnd}
+              </em>
             </h1>
-            <p className="mt-5 mb-7 max-w-[33ch] text-lead text-muted">
-              Discover a collection of fiction, non-fiction, academic books, and
-              comics as the catalog takes shape.
+            <p className="mt-5 mb-6 max-w-[34ch] text-lead text-muted">
+              {uiText.library.introduction}
             </p>
             <a
               className={buttonStyles('primary')}
@@ -33,24 +35,30 @@ export function LibraryPage() {
               {uiText.catalog.open} <span aria-hidden="true">↓</span>
             </a>
           </div>
-          <img
-            className="h-auto w-full rounded-panel bg-brand"
-            src={readingRoom}
-            alt=""
-            width="1536"
-            height="1024"
-            fetchPriority="high"
-          />
+          <div className="relative isolate me-2 mb-2">
+            <span
+              className="pointer-events-none absolute inset-0 translate-x-2 translate-y-2 rounded-panel border border-brand"
+              aria-hidden="true"
+            />
+            <img
+              className="relative aspect-3/2 w-full rounded-panel border border-brand bg-feature object-cover"
+              src={libraryStillLife}
+              alt=""
+              width="1536"
+              height="1024"
+              fetchPriority="high"
+            />
+          </div>
         </Container>
       </section>
-      <Container className="grid items-start gap-6 py-8 md:grid-cols-[minmax(0,1fr)_minmax(16rem,21rem)] md:gap-8 md:py-12 lg:gap-14">
+      <Container className="space-y-7 py-8 md:space-y-8 md:py-10">
         <section
-          className="scroll-mt-6 space-y-5"
+          className="scroll-mt-6 space-y-4"
           id={site.sections.catalog}
           aria-labelledby="catalog-heading"
         >
           <h2
-            className="font-heading text-section leading-tight text-brand"
+            className="font-heading text-section leading-tight"
             id="catalog-heading"
           >
             {uiText.catalog.title}

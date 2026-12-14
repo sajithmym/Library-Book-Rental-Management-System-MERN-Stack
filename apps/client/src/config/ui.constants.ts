@@ -10,6 +10,12 @@ export const uiText = {
     emptyTitle: 'The catalog is coming soon',
     emptyDetail: 'Book listings and rental availability will appear here.',
   },
+  library: {
+    titleStart: 'Explore the',
+    titleEnd: 'library',
+    introduction:
+      'A home for fiction, non-fiction, academic books, and comics.',
+  },
   serviceStatus: {
     title: 'Service status',
     refresh: 'Refresh status',

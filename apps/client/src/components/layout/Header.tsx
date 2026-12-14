@@ -11,13 +11,13 @@ const navigation = [
 export function Header() {
   return (
     <header className="border-b border-line">
-      <Container className="flex min-h-18 flex-wrap items-center justify-between gap-x-4 py-2">
+      <Container className="flex min-h-17 flex-wrap items-center justify-between gap-x-4 py-2">
         <a
-          className="inline-flex min-h-11 items-center gap-2.5 font-heading text-2xl"
+          className="inline-flex min-h-11 items-center gap-2.5 font-heading text-2xl tracking-tight"
           href="/"
           aria-label={`${site.name} home`}
         >
-          <span className="grid size-8 place-items-center rounded-control bg-brand text-on-brand">
+          <span className="grid size-8 place-items-center rounded-control border border-brand bg-brand-subtle text-brand">
             <BookMark />
           </span>
           {site.name}
