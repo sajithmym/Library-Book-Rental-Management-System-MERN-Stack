@@ -52,9 +52,7 @@ export function Header() {
           to={routes.catalog}
           aria-label={site.name + ' home'}
         >
-          <span className="grid size-8 place-items-center rounded-control border border-brand bg-brand-subtle text-brand">
-            <BookMark />
-          </span>
+          <BookMark />
           {site.name}
         </Link>
         <nav aria-label={uiText.navigationLabel}>
