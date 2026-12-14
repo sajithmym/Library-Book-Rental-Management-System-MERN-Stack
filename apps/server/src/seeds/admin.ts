@@ -1,8 +1,16 @@
 import bcrypt from 'bcrypt';
 import { ROLES } from '@library/shared';
-import { connectDatabase, closeDatabase } from '../config/db.js';
+import {
+  connectDatabase,
+  closeDatabase,
+  getConnectedDatabase,
+} from '../config/db.js';
 import { loadRuntimeConfig } from '../config/env.js';
-import { ensureIndexes, models } from '../config/models.js';
+import { models } from '../config/models.js';
+import {
+  MigrationError,
+  requireCurrentDatabaseSchema,
+} from '../migrations/migrations.js';
 import { loadSettings } from '../config/settings.js';
 import { registerSchema } from '../modules/auth/auth.service.js';
 
@@ -21,7 +29,7 @@ try {
       'Set valid SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD values.',
     );
   await connectDatabase(runtime.MONGODB_URI);
-  await ensureIndexes();
+  await requireCurrentDatabaseSchema(getConnectedDatabase());
   const { email, name, password } = input.data;
   const { users } = models();
   const passwordHash = await bcrypt.hash(password, settings.BCRYPT_ROUNDS);
@@ -56,8 +64,9 @@ try {
   );
 } catch (error) {
   console.error(
-    error instanceof Error &&
-      /^(Admin seeding|Set valid|An existing)/.test(error.message)
+    error instanceof MigrationError ||
+      (error instanceof Error &&
+        /^(Admin seeding|Set valid|An existing)/.test(error.message))
       ? error.message
       : 'Demo librarian setup failed. Check MongoDB and the local settings.',
   );

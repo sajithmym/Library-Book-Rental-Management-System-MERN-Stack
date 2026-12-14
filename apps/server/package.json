@@ -14,7 +14,9 @@
     "seed:admin": "node --import=tsx src/seeds/admin.ts",
     "seed:books": "node --import=tsx src/seeds/books.ts",
     "audit:covers": "node --import=tsx src/seeds/audit-covers.ts",
-    "test:integration": "node --import=tsx --test tests/integration/rental.ts"
+    "test:integration": "node --import=tsx --test tests/integration/migrations.ts tests/integration/rental.ts",
+    "db:migrate": "node --import=tsx src/migrations/cli.ts apply",
+    "db:status": "node --import=tsx src/migrations/cli.ts status"
   },
   "dependencies": {
     "@library/shared": "0.1.0",

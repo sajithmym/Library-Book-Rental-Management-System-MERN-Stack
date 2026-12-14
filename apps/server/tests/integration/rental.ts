@@ -22,7 +22,8 @@ import {
   connectDatabase,
   getConnectedDatabase,
 } from '../../src/config/db.js';
-import { ensureIndexes, models } from '../../src/config/models.js';
+import { models } from '../../src/config/models.js';
+import { applyMigrations } from '../../src/migrations/migrations.js';
 import { loadSettings } from '../../src/config/settings.js';
 import { processNextEmail } from '../../src/modules/email/email.worker.js';
 import { renderConfirmation } from '../../src/modules/email/email.template.js';
@@ -49,7 +50,7 @@ const cover = await readFile(
 before(async () => {
   await connectDatabase(isolated.toString());
   assert.equal(getConnectedDatabase().databaseName, database);
-  await ensureIndexes();
+  await applyMigrations(getConnectedDatabase());
   app.listen(0, '127.0.0.1');
   await once(app, 'listening');
   const address = app.address();

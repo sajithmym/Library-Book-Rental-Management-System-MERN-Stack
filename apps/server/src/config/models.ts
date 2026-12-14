@@ -81,31 +81,3 @@ export function models() {
     emailJobs: db.collection<EmailJob>('emailJobs'),
   };
 }
-
-export async function ensureIndexes() {
-  const { users, books, carts, receipts, orders, emailJobs } = models();
-  await Promise.all([
-    users.createIndex({ email: 1 }, { unique: true }),
-    books.createIndexes([
-      {
-        key: { seedKey: 1 },
-        unique: true,
-        partialFilterExpression: { seedKey: { $type: 'string' } },
-      },
-      { key: { category: 1 } },
-      { key: { 'formats.format': 1 } },
-      { key: { createdAt: -1, _id: -1 } },
-    ]),
-    carts.createIndex({ userId: 1 }, { unique: true }),
-    receipts.createIndex({ userId: 1, mergeId: 1 }, { unique: true }),
-    orders.createIndexes([
-      { key: { userId: 1, idempotencyKey: 1 }, unique: true },
-      { key: { userId: 1, orderDate: -1, _id: -1 } },
-    ]),
-    emailJobs.createIndexes([
-      { key: { orderId: 1 }, unique: true },
-      { key: { status: 1, nextAttemptAt: 1 } },
-      { key: { status: 1, leaseUntil: 1 } },
-    ]),
-  ]);
-}

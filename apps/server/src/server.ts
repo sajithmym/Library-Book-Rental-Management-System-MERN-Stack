@@ -2,8 +2,16 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { createApp } from './app.js';
-import { checkDatabase, closeDatabase, connectDatabase } from './config/db.js';
-import { ensureIndexes } from './config/models.js';
+import {
+  checkDatabase,
+  closeDatabase,
+  connectDatabase,
+  getConnectedDatabase,
+} from './config/db.js';
+import {
+  MigrationError,
+  requireCurrentDatabaseSchema,
+} from './migrations/migrations.js';
 import { loadSettings } from './config/settings.js';
 import { loadRuntimeConfig } from './config/env.js';
 
@@ -56,10 +64,12 @@ async function start(): Promise<void> {
 
   try {
     await connectDatabase(config.MONGODB_URI);
-    await ensureIndexes();
-  } catch {
+    await requireCurrentDatabaseSchema(getConnectedDatabase());
+  } catch (error) {
+    if (error instanceof MigrationError) throw error;
     throw new Error(
       'MongoDB startup failed. Check connection settings and replica-set readiness.',
+      { cause: error },
     );
   }
 

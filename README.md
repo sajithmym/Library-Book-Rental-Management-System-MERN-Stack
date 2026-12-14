@@ -17,9 +17,10 @@ Use Node.js 26 LTS, npm, and Docker Compose. Start from the repository root.
 nvm install
 nvm use
 npm ci
-cp .env.example .env
+test -e .env || (umask 077 && cp .env.example .env)
 docker compose up -d --wait mongo mailpit
 docker compose run --rm mongo-init
+npm run db:migrate
 npm run dev
 ```
 
@@ -30,8 +31,25 @@ and [the local mail inbox](http://127.0.0.1:8025).
 Use the exact browser origin in `APP_ORIGIN`, including its hostname and
 port. The example uses `127.0.0.1`. Open a new shell or restart the API and
 worker after changing settings. A local MongoDB replica set and SMTP capture
-service can also be supplied independently of Docker. MongoDB replica-set
-initialization must finish before the API starts.
+service can also be supplied independently of Docker. If the project already
+has a native MongoDB service configured in its private `.env`, start that
+service and skip the Compose MongoDB commands. Start a local SMTP capture
+service separately before testing email.
+
+## Database migrations
+
+Run `npm run db:status` to inspect the migration ledger and `npm run db:migrate`
+to apply pending versions to the database named in `MONGODB_URI`. The API and
+worker require the current migration history before startup. Use one
+migration process before starting workers or rolling out a new API version.
+
+The initial migration creates the application collections, required unique
+and lookup indexes, and the standard GridFS indexes. It adopts matching existing
+indexes and preserves library records. It records completion in
+`schemaMigrations` only after all index builds succeed. If an index build fails,
+resolve the reported conflict and rerun the migration. Existing indexes are reused.
+
+### Demo catalog
 
 Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in the local `.env`, then
 run the seed commands with the API running.
@@ -62,7 +80,8 @@ screen to test rentals. A librarian can use the same public rental workflow.
 
 For production, run `npm run build`, serve `apps/client/dist` over HTTPS
 with an SPA history fallback, and proxy `/api/v1` to the same-origin API.
-Start `npm run start:api` and `npm run start:worker` as separate processes.
+Apply migrations with `node apps/server/dist/migrations/cli.js apply` before
+starting `npm run start:api` and `npm run start:worker` as separate processes.
 Provide production variables through the supervisor, including
 `NODE_ENV=production`, an HTTPS origin, a generated JWT secret and SMTP
 credentials. Configure a protected database and upstream upload limits.
@@ -162,12 +181,13 @@ guest cart, and confirm a rental. Check that history contains the order and
 that the local mail inbox contains the same title, format, quantity, fee,
 rental date and due date. The isolated integration suite exercises roles,
 cover uploads and replacement, same-variant search, cart conflicts, merge
-replays, stock contention, rollback and worker leases.
+replays, stock contention, rollback and worker leases. Migration coverage includes a fresh database, existing indexes,
+repeat runs, safe resumption after a conflict, and mismatched histories.
 
 ### Completion checks
 
 The implementation passed formatting, lint, TypeScript checks, the production
-build, 15 default tests and four replica-set integration tests. Browser
+build, 15 default tests and eight replica-set integration tests. Browser
 verification covered the catalog, account screens and cart at 320 and 768 px,
 catalog filters and pagination at 1440 px, and the full rental flow at 360 px.
 Both development and compiled preview flows were exercised with local MongoDB

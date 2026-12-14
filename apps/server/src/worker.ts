@@ -1,7 +1,14 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { connectDatabase, closeDatabase } from './config/db.js';
+import {
+  connectDatabase,
+  closeDatabase,
+  getConnectedDatabase,
+} from './config/db.js';
 import { loadRuntimeConfig } from './config/env.js';
-import { ensureIndexes } from './config/models.js';
+import {
+  MigrationError,
+  requireCurrentDatabaseSchema,
+} from './migrations/migrations.js';
 import { loadSettings } from './config/settings.js';
 import { createEmailService } from './modules/email/email.service.js';
 import { processNextEmail } from './modules/email/email.worker.js';
@@ -10,7 +17,7 @@ async function run() {
   const runtime = loadRuntimeConfig();
   const settings = loadSettings();
   await connectDatabase(runtime.MONGODB_URI);
-  await ensureIndexes();
+  await requireCurrentDatabaseSchema(getConnectedDatabase());
   const mail = createEmailService(settings);
   const stopSignal = new AbortController();
   const stop = () => stopSignal.abort();
@@ -37,8 +44,12 @@ async function run() {
 
 try {
   await run();
-} catch {
-  console.error('Email worker could not start or continue.');
+} catch (error) {
+  console.error(
+    error instanceof MigrationError
+      ? error.message
+      : 'Email worker could not start or continue.',
+  );
   process.exitCode = 1;
 } finally {
   await closeDatabase();
