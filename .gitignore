@@ -1,0 +1,38 @@
+# Local assignment reference material
+/library-assignment-guides/
+
+# Environment files and local credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Dependencies and tool caches
+node_modules/
+.npm/
+.cache/
+.vite/
+.eslintcache
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Test output
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+
+# Logs and local MongoDB dumps
+logs/
+*.log
+/dump/
+
+# Local editor and operating system files
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
