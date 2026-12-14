@@ -1,7 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   connectDatabase,
-  closeDatabase,
+  DatabaseConnectionError,
+  closeDatabaseOnExit,
   getConnectedDatabase,
 } from './config/db.js';
 import { loadRuntimeConfig } from './config/env.js';
@@ -9,7 +10,11 @@ import {
   MigrationError,
   requireCurrentDatabaseSchema,
 } from './migrations/migrations.js';
-import { loadSettings } from './config/settings.js';
+import {
+  ConfigurationError,
+  loadSettings,
+  MESSAGES,
+} from './config/settings.js';
 import { createEmailService } from './modules/email/email.service.js';
 import { processNextEmail } from './modules/email/email.worker.js';
 
@@ -23,13 +28,13 @@ async function run() {
   const stop = () => stopSignal.abort();
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
-  console.info('Rental email worker is running.');
+  console.info(MESSAGES.startup.workerStarted);
   try {
     while (!stopSignal.signal.aborted) {
       try {
         if (await processNextEmail(mail.send)) continue;
       } catch {
-        console.warn('Email queue processing failed. The worker will retry.');
+        console.warn(MESSAGES.logs.emailProcessingFailed);
       }
       await delay(settings.EMAIL_POLL_MS, undefined, {
         signal: stopSignal.signal,
@@ -46,11 +51,13 @@ try {
   await run();
 } catch (error) {
   console.error(
-    error instanceof MigrationError
+    error instanceof MigrationError ||
+      error instanceof ConfigurationError ||
+      error instanceof DatabaseConnectionError
       ? error.message
-      : 'Email worker could not start or continue.',
+      : MESSAGES.startup.workerFailed,
   );
   process.exitCode = 1;
 } finally {
-  await closeDatabase();
+  await closeDatabaseOnExit();
 }

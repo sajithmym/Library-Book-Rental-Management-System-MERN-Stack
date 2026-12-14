@@ -1,10 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { EMAIL_STATUS } from '@library/shared';
 import { models } from '../../config/models.js';
-import { EMAIL_LEASE_MS, EMAIL_MAX_ATTEMPTS } from '../../config/settings.js';
+import { EMAIL, MESSAGES } from '../../config/settings.js';
 import type { SendConfirmation } from './email.service.js';
 
-const BACKOFF_MS = [30_000, 120_000, 600_000, 1_800_000] as const;
+function recipientPermanentlyRejected(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    'command' in error &&
+    error.command === EMAIL.recipientCommand &&
+    'responseCode' in error &&
+    typeof error.responseCode === 'number' &&
+    error.responseCode >= 500 &&
+    error.responseCode < 600
+  );
+}
 
 export async function processNextEmail(
   send: SendConfirmation,
@@ -15,17 +25,24 @@ export async function processNextEmail(
     status: EMAIL_STATUS.processing,
     leaseUntil: { $lte: now },
   };
-  await emailJobs.updateMany(
-    { ...expired, attempts: { $gte: EMAIL_MAX_ATTEMPTS } },
+  const exhausted = await emailJobs.updateMany(
+    { ...expired, attempts: { $gte: EMAIL.maxAttempts } },
     {
-      $set: { status: EMAIL_STATUS.failed, lastErrorCode: 'LEASE_EXHAUSTED' },
+      $set: {
+        status: EMAIL_STATUS.failed,
+        lastErrorCode: EMAIL.errors.leaseExhausted,
+      },
       $unset: { leaseUntil: '', leaseToken: '' },
     },
   );
+  if (exhausted.modifiedCount)
+    console.warn(MESSAGES.logs.emailLeaseExhausted, {
+      count: exhausted.modifiedCount,
+    });
   const leaseToken = randomUUID();
   const job = await emailJobs.findOneAndUpdate(
     {
-      attempts: { $lt: EMAIL_MAX_ATTEMPTS },
+      attempts: { $lt: EMAIL.maxAttempts },
       $or: [
         { status: EMAIL_STATUS.pending, nextAttemptAt: { $lte: now } },
         expired,
@@ -35,7 +52,7 @@ export async function processNextEmail(
       $set: {
         status: EMAIL_STATUS.processing,
         leaseToken,
-        leaseUntil: new Date(now.getTime() + EMAIL_LEASE_MS),
+        leaseUntil: new Date(now.getTime() + EMAIL.leaseMs),
       },
       $inc: { attempts: 1 },
     },
@@ -48,39 +65,63 @@ export async function processNextEmail(
   const order = await orders.findOne({ _id: job.orderId });
   if (!order) {
     await emailJobs.updateOne(owner, {
-      $set: { status: EMAIL_STATUS.failed, lastErrorCode: 'ORDER_MISSING' },
+      $set: {
+        status: EMAIL_STATUS.failed,
+        lastErrorCode: EMAIL.errors.orderMissing,
+      },
       $unset: clearLease,
+    });
+    console.warn(MESSAGES.logs.emailFailed, {
+      jobId: job._id.toHexString(),
+      reason: EMAIL.errors.orderMissing,
     });
     return true;
   }
   try {
     await send(order._id.toHexString(), job.recipient, order);
   } catch (error) {
-    const responseCode =
-      error instanceof Error && 'responseCode' in error
-        ? Number(error.responseCode)
-        : 0;
-    const permanent = responseCode >= 500 && responseCode < 600;
-    const failed = permanent || job.attempts >= EMAIL_MAX_ATTEMPTS;
-    await emailJobs.updateOne(owner, {
+    // A server or authentication failure can clear after configuration is fixed.
+    const permanent = recipientPermanentlyRejected(error);
+    const failed = permanent || job.attempts >= EMAIL.maxAttempts;
+    const lastErrorCode = permanent
+      ? EMAIL.errors.recipientRejected
+      : EMAIL.errors.temporaryFailure;
+    const retryDelay =
+      EMAIL.retryBackoffMs[
+        Math.min(job.attempts, EMAIL.retryBackoffMs.length) - 1
+      ] ?? EMAIL.retryBackoffMs[0];
+    const persisted = await emailJobs.updateOne(owner, {
       $set: {
         status: failed ? EMAIL_STATUS.failed : EMAIL_STATUS.pending,
-        lastErrorCode: permanent ? 'RECIPIENT_REJECTED' : 'SMTP_UNAVAILABLE',
-        nextAttemptAt: new Date(
-          Date.now() + (BACKOFF_MS[job.attempts - 1] ?? 1_800_000),
-        ),
+        lastErrorCode,
+        ...(!failed
+          ? { nextAttemptAt: new Date(now.getTime() + retryDelay) }
+          : {}),
       },
       $unset: clearLease,
     });
-    console.warn('Rental email attempt failed', {
-      jobId: job._id.toHexString(),
-      permanent,
-    });
+    console.warn(
+      persisted.matchedCount
+        ? failed
+          ? MESSAGES.logs.emailFailed
+          : MESSAGES.logs.emailRetry
+        : MESSAGES.logs.emailLeaseLost,
+      {
+        jobId: job._id.toHexString(),
+        attempt: job.attempts,
+        reason: lastErrorCode,
+      },
+    );
     return true;
   }
-  await emailJobs.updateOne(owner, {
+  // The lease token prevents a stale worker from overwriting a new claim.
+  const persisted = await emailJobs.updateOne(owner, {
     $set: { status: EMAIL_STATUS.sent, sentAt: new Date() },
     $unset: { ...clearLease, lastErrorCode: '' },
   });
+  if (!persisted.matchedCount)
+    console.warn(MESSAGES.logs.emailLeaseLost, {
+      jobId: job._id.toHexString(),
+    });
   return true;
 }

@@ -1,4 +1,5 @@
 import { formatMoney } from '@library/shared';
+import { EMAIL } from '../../config/settings.js';
 import type { OrderRecord } from '../../config/models.js';
 
 const escapeHtml = (value: string) =>
@@ -13,37 +14,40 @@ const escapeHtml = (value: string) =>
     return escaped[character] ?? character;
   });
 
-const dateFormat = new Intl.DateTimeFormat('en', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-  timeZone: 'UTC',
-});
-const date = (value: Date) => dateFormat.format(value) + ' UTC';
+const { locale, ...dateOptions } = EMAIL.format;
+const dateFormat = new Intl.DateTimeFormat(locale, dateOptions);
+const date = (value: Date) =>
+  dateFormat.format(value) + ' ' + dateOptions.timeZone;
 
 export function renderConfirmation(id: string, order: OrderRecord) {
+  const { receipt } = EMAIL;
   const summary = [
-    'Order ID: ' + id,
-    'Rental date: ' + date(order.orderDate),
-    'Due date: ' + date(order.dueDate),
+    receipt.orderId + ': ' + id,
+    receipt.rentalDate + ': ' + date(order.orderDate),
+    receipt.dueDate + ': ' + date(order.dueDate),
     ...order.items.map(
       (item) =>
         item.title +
         ' | ' +
         item.format +
-        ' | Quantity: ' +
+        ' | ' +
+        receipt.quantity +
+        ': ' +
         item.quantity +
         ' | ' +
         formatMoney(item.lineTotalMinor, order.currency),
     ),
-    'Total fee: ' + formatMoney(order.totalFeeMinor, order.currency),
+    receipt.totalFee + ': ' + formatMoney(order.totalFeeMinor, order.currency),
   ];
-  const greeting = 'Thank you for renting from the library.';
+  const { heading, greeting } = receipt;
   return {
-    subject: 'Rental confirmation — ' + id,
+    subject: heading + ' — ' + id,
     text: [greeting, '', ...summary].join('\n'),
     html:
-      '<h1>Rental confirmation</h1><p>' +
-      greeting +
+      '<h1>' +
+      escapeHtml(heading) +
+      '</h1><p>' +
+      escapeHtml(greeting) +
       '</p><ul>' +
       summary.map((line) => '<li>' + escapeHtml(line) + '</li>').join('') +
       '</ul>',

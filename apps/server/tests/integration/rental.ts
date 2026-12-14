@@ -14,6 +14,7 @@ import type {
   UserDto,
 } from '@library/shared';
 import { EMAIL_STATUS, ERROR_CODES } from '@library/shared';
+import jwt from 'jsonwebtoken';
 import { ObjectId } from 'mongodb';
 import { createApp } from '../../src/app.js';
 import {
@@ -24,9 +25,11 @@ import {
 } from '../../src/config/db.js';
 import { models } from '../../src/config/models.js';
 import { applyMigrations } from '../../src/migrations/migrations.js';
-import { loadSettings } from '../../src/config/settings.js';
+import { AUTH, EMAIL, loadSettings } from '../../src/config/settings.js';
+import type { SendConfirmation } from '../../src/modules/email/email.service.js';
 import { processNextEmail } from '../../src/modules/email/email.worker.js';
 import { renderConfirmation } from '../../src/modules/email/email.template.js';
+import { deleteUnusedCover } from '../../src/modules/books/cover.service.js';
 
 const uri = process.env.TEST_MONGODB_URI;
 if (!uri)
@@ -38,6 +41,7 @@ const settings = loadSettings({
   NODE_ENV: 'test',
   JWT_SECRET: randomUUID() + randomUUID(),
   BCRYPT_ROUNDS: '10',
+  MAX_COVER_BYTES: '32768',
 });
 const app = createServer(createApp(checkDatabase, settings));
 let base = '';
@@ -108,6 +112,7 @@ async function error(response: Response, status: number, code: string) {
   const result = (await response.json()) as ErrorResponse;
   assert.equal(result.error.code, code);
   assert.equal(result.error.requestId, response.headers.get('X-Request-Id'));
+  return result.error;
 }
 async function account(prefix: string) {
   const response = await request('/auth/register', {
@@ -186,7 +191,7 @@ test('authentication normalizes registrations, hashes passwords and checks role,
     409,
     ERROR_CODES.emailAlreadyExists,
   );
-  await error(
+  const incorrect = await error(
     await request('/auth/login', {
       email: reader.user.email,
       password: 'incorrect-password',
@@ -194,6 +199,12 @@ test('authentication normalizes registrations, hashes passwords and checks role,
     401,
     ERROR_CODES.invalidCredentials,
   );
+  const unknown = await error(
+    await request('/auth/login', { email: 'unknown@example.test', password }),
+    401,
+    ERROR_CODES.invalidCredentials,
+  );
+  assert.equal(unknown.message, incorrect.message);
   await error(
     await request(
       '/auth/login',
@@ -244,6 +255,42 @@ test('authentication normalizes registrations, hashes passwords and checks role,
   assert.equal((await data<{ loggedOut: boolean }>(logout)).loggedOut, true);
 });
 
+test('registration handles a duplicate race and sessions reject expired or altered signatures', async () => {
+  const email = 'duplicate-' + randomUUID() + '@example.test';
+  const input = { name: 'Reader', email, password };
+  const [left, right] = await Promise.all([
+    request('/auth/register', input),
+    request('/auth/register', { ...input, email: email.toUpperCase() }),
+  ]);
+  const [created, rejected] =
+    left.status === 201 ? [left, right] : [right, left];
+  const reader = await data<UserDto>(created, 201);
+  await error(rejected, 409, ERROR_CODES.emailAlreadyExists);
+  assert.equal(await models().users.countDocuments({ email }), 1);
+
+  const expired = jwt.sign({}, settings.JWT_SECRET, {
+    algorithm: AUTH.algorithm,
+    audience: settings.JWT_AUDIENCE,
+    issuer: settings.JWT_ISSUER,
+    subject: reader.id,
+    expiresIn: -1,
+  });
+  const cookie = created.headers.get('set-cookie')?.split(';', 1)[0];
+  assert.ok(cookie);
+  const signatureIndex = cookie.lastIndexOf('.') + 1;
+  const altered =
+    cookie.slice(0, signatureIndex) +
+    (cookie[signatureIndex] === 'A' ? 'B' : 'A') +
+    cookie.slice(signatureIndex + 1);
+  for (const invalid of [AUTH.cookie + '=' + expired, altered]) {
+    await error(
+      await request('/auth/me', undefined, { cookie: invalid }),
+      401,
+      ERROR_CODES.sessionExpired,
+    );
+  }
+});
+
 test('Multer, GridFS, cover replacement and literal same-variant filtering work through HTTP', async () => {
   const book = await data<BookDto>(await upload('A literal [star]', 0), 201);
   const file = await fetch(new URL(book.coverUrl, base));
@@ -290,6 +337,156 @@ test('Multer, GridFS, cover replacement and literal same-variant filtering work 
     await request('/books?q%5B%24ne%5D=all'),
     400,
     ERROR_CODES.validation,
+  );
+});
+
+test('rejected cover uploads explain the problem without storing any files or books', async () => {
+  const sendUpload = (body: string | FormData, contentType?: string) =>
+    fetch(base + '/books', {
+      method: 'POST',
+      headers: {
+        Cookie: adminCookie,
+        Origin: settings.APP_ORIGIN,
+        ...(contentType ? { 'Content-Type': contentType } : {}),
+      },
+      body,
+    });
+  const coverFiles = getConnectedDatabase().collection('bookCovers.files');
+  const filesBefore = await coverFiles.countDocuments();
+  const booksBefore = await models().books.countDocuments();
+
+  const unsupported = await error(
+    await sendUpload('{}', 'application/json'),
+    415,
+    ERROR_CODES.unsupportedMediaType,
+  );
+  assert.equal(unsupported.details?.[0]?.field, 'cover');
+  const malformed = await error(
+    await sendUpload('incomplete upload', 'multipart/form-data'),
+    400,
+    ERROR_CODES.badRequest,
+  );
+  assert.match(malformed.details?.[0]?.message ?? '', /Attach the cover again/);
+  const noCover = new FormData();
+  noCover.set('book', '{}');
+  const missing = await error(
+    await sendUpload(noCover),
+    400,
+    ERROR_CODES.validation,
+  );
+  assert.equal(missing.details?.[0]?.field, 'cover');
+  await error(
+    await upload(
+      'Too large',
+      4,
+      adminCookie,
+      Buffer.alloc(settings.MAX_COVER_BYTES + 1),
+    ),
+    413,
+    ERROR_CODES.fileTooLarge,
+  );
+  assert.equal(await coverFiles.countDocuments(), filesBefore);
+  assert.equal(await models().books.countDocuments(), booksBefore);
+});
+
+test('cover cleanup removes incomplete uploads and preserves referenced covers', async () => {
+  const book = await data<BookDto>(await upload('Protected cover'), 201);
+  const stored = await models().books.findOne({ _id: new ObjectId(book.id) });
+  assert.ok(stored);
+  const chunks = getConnectedDatabase().collection('bookCovers.chunks');
+  const orphanId = new ObjectId();
+  await chunks.insertOne({ files_id: orphanId, n: 0, data: cover });
+  assert.equal(await deleteUnusedCover(orphanId), true);
+  assert.equal(await chunks.countDocuments({ files_id: orphanId }), 0);
+  assert.equal(await deleteUnusedCover(stored.coverFileId), false);
+  assert.equal((await fetch(new URL(book.coverUrl, base))).status, 200);
+  await error(
+    await request('/books/' + orphanId),
+    404,
+    ERROR_CODES.bookNotFound,
+  );
+});
+
+test('cart reads and rejected writes are side effect free and first writes use version checks', async () => {
+  const reader = await account('new-cart');
+  const { cookie } = reader;
+  const cartOwner = { userId: new ObjectId(reader.user.id) };
+  const available = await data<BookDto>(await upload('Cart lifecycle', 4), 201);
+  const unavailable = await data<BookDto>(
+    await upload('Cart unavailable', 0),
+    201,
+  );
+  const initial = await data<CartDto>(
+    await request('/cart', undefined, { cookie }),
+  );
+  assert.equal(initial.version, 0);
+  assert.deepEqual(initial.items, []);
+
+  const quantity = await error(
+    await add(cookie, unavailable.id),
+    409,
+    ERROR_CODES.insufficientStock,
+  );
+  assert.equal(quantity.details?.[0]?.field, 'quantity');
+  const merge = await error(
+    await request(
+      '/cart/merge',
+      {
+        mergeId: randomUUID(),
+        items: [available, unavailable].map((book) => ({
+          bookId: book.id,
+          format: 'Hardcover',
+          quantity: 1,
+        })),
+      },
+      { cookie },
+    ),
+    409,
+    ERROR_CODES.insufficientStock,
+  );
+  assert.equal(merge.details?.[0]?.field, 'items.1.quantity');
+  assert.equal(await models().carts.countDocuments(cartOwner), 0);
+  assert.equal(await models().receipts.countDocuments(cartOwner), 0);
+
+  const [left, right] = await Promise.all([
+    add(cookie, available.id),
+    add(cookie, available.id),
+  ]);
+  const [accepted, conflicted] =
+    left.status === 200 ? [left, right] : [right, left];
+  const created = await data<CartDto>(accepted);
+  assert.equal(created.version, 1);
+  await error(conflicted, 409, ERROR_CODES.cartChanged);
+  assert.equal(await models().carts.countDocuments(cartOwner), 1);
+
+  const line = '/cart/items/' + available.id + '/Hardcover';
+  const edited = await data<CartDto>(
+    await request(
+      line,
+      {
+        expectedVersion: 1,
+        quantity: 2,
+      },
+      { cookie, method: 'PATCH' },
+    ),
+  );
+  assert.equal(edited.version, 2);
+  assert.equal(edited.items[0]?.quantity, 2);
+  const removed = await data<CartDto>(
+    await request(line + '?expectedVersion=2', undefined, {
+      cookie,
+      method: 'DELETE',
+    }),
+  );
+  assert.equal(removed.version, 3);
+  assert.deepEqual(removed.items, []);
+  await error(
+    await request(line + '?expectedVersion=3', undefined, {
+      cookie,
+      method: 'DELETE',
+    }),
+    404,
+    ERROR_CODES.cartItemNotFound,
   );
 });
 
@@ -466,4 +663,114 @@ test('checkout rolls back earlier decrements, then serializes competing buyers a
     ).emailStatus,
     EMAIL_STATUS.sent,
   );
+});
+
+test('checkout detects a stale version and the worker distinguishes SMTP authentication from recipient rejection', async (context) => {
+  const { cookie } = await account('checkout-retry');
+  await error(await pay(cookie, 0), 409, ERROR_CODES.cartEmpty);
+  const book = await data<BookDto>(await upload('Checkout retry', 2), 201);
+  const cart = await data<CartDto>(await add(cookie, book.id));
+  const [left, right] = await Promise.all([
+    pay(cookie, cart.version),
+    pay(cookie, cart.version),
+  ]);
+  const [accepted, conflicted] =
+    left.status === 201 ? [left, right] : [right, left];
+  const order = await data<OrderDto>(accepted, 201);
+  await error(conflicted, 409, ERROR_CODES.cartChanged);
+  const listing = await request('/orders', undefined, { cookie });
+  assert.equal(listing.status, 200);
+  const orders = (await listing.json()) as PaginatedResponse<OrderDto>;
+  assert.equal(orders.meta.totalItems, 1);
+  assert.equal(orders.data[0]?.id, order.id);
+
+  const job = { orderId: new ObjectId(order.id) };
+  const now = new Date();
+  const log = context.mock.method(console, 'warn', () => {});
+  const rejectSmtp = (command: string, responseCode: number) => async () => {
+    throw Object.assign(new Error('private SMTP rejection details'), {
+      command,
+      responseCode,
+    });
+  };
+  assert.equal(await processNextEmail(rejectSmtp('AUTH', 535), now), true);
+  const pending = await models().emailJobs.findOne(job);
+  assert.equal(pending?.status, EMAIL_STATUS.pending);
+  assert.equal(pending.lastErrorCode, EMAIL.errors.temporaryFailure);
+  assert.equal(pending.attempts, 1);
+  assert.equal(
+    pending.nextAttemptAt.getTime(),
+    now.getTime() + EMAIL.retryBackoffMs[0],
+  );
+  assert.equal(await processNextEmail(rejectSmtp('RCPT TO', 550), now), false);
+  assert.equal(
+    await processNextEmail(rejectSmtp('RCPT TO', 550), pending.nextAttemptAt),
+    true,
+  );
+  const failed = await models().emailJobs.findOne(job);
+  assert.equal(failed?.status, EMAIL_STATUS.failed);
+  assert.equal(failed.lastErrorCode, EMAIL.errors.recipientRejected);
+  assert.equal(failed.attempts, 2);
+  assert.equal(failed.leaseToken, undefined);
+  assert.equal(log.mock.callCount(), 2);
+  assert.ok(
+    !JSON.stringify(log.mock.calls.map(({ arguments: args }) => args)).includes(
+      'private SMTP',
+    ),
+  );
+});
+
+test('the worker recovers expired leases, stops exhausted jobs, and escapes receipt text in HTML', async (context) => {
+  const { cookie } = await account('worker-lease');
+  const book = await data<BookDto>(await upload('Music & <Poetry>', 3), 201);
+  const firstCart = await data<CartDto>(await add(cookie, book.id));
+  const first = await data<OrderDto>(await pay(cookie, firstCart.version), 201);
+  const secondCart = await data<CartDto>(
+    await add(cookie, book.id, firstCart.version + 1),
+  );
+  const second = await data<OrderDto>(
+    await pay(cookie, secondCart.version),
+    201,
+  );
+  const availableJob = { orderId: new ObjectId(first.id) };
+  const exhaustedJob = { orderId: new ObjectId(second.id) };
+  const { emailJobs } = models();
+  const leaseUntil = new Date();
+  for (const [filter, attempts] of [
+    [availableJob, 1],
+    [exhaustedJob, EMAIL.maxAttempts],
+  ] as const) {
+    await emailJobs.updateOne(filter, {
+      $set: {
+        status: EMAIL_STATUS.processing,
+        leaseUntil,
+        leaseToken: randomUUID(),
+        attempts,
+      },
+    });
+  }
+
+  const log = context.mock.method(console, 'warn', () => {});
+  const send = context.mock.fn<SendConfirmation>(
+    async (id, _recipient, order) => {
+      assert.equal(id, first.id);
+      const confirmation = renderConfirmation(id, order);
+      assert.match(confirmation.text, /Music & <Poetry>/);
+      assert.match(confirmation.html, /Music &amp; &lt;Poetry&gt;/);
+    },
+  );
+  assert.equal(
+    await processNextEmail(send, new Date(leaseUntil.getTime() - 1)),
+    false,
+  );
+  assert.equal(await processNextEmail(send, leaseUntil), true);
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(log.mock.callCount(), 1);
+  const sent = await emailJobs.findOne(availableJob);
+  assert.equal(sent?.status, EMAIL_STATUS.sent);
+  assert.equal(sent.attempts, 2);
+  assert.equal(sent.leaseToken, undefined);
+  const failed = await emailJobs.findOne(exhaustedJob);
+  assert.equal(failed?.status, EMAIL_STATUS.failed);
+  assert.equal(failed.lastErrorCode, EMAIL.errors.leaseExhausted);
 });

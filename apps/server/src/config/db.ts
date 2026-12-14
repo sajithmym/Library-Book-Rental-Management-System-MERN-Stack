@@ -1,40 +1,63 @@
 import mongoose from 'mongoose';
+import { DATABASE, MESSAGES } from './settings.js';
 
-const SERVER_SELECTION_TIMEOUT_MS = 3_000;
-const HEALTH_TIMEOUT_MS = 2_000;
+export class DatabaseConnectionError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'DatabaseConnectionError';
+  }
+}
 
 export async function connectDatabase(uri: string): Promise<void> {
-  await mongoose.connect(uri, {
-    serverSelectionTimeoutMS: SERVER_SELECTION_TIMEOUT_MS,
-  });
-  const topology: { setName?: unknown; msg?: unknown } =
-    await getConnectedDatabase()
-      .admin()
-      .command({ hello: 1 }, { timeoutMS: HEALTH_TIMEOUT_MS });
-
-  if (typeof topology.setName !== 'string' && topology.msg !== 'isdbgrid') {
-    throw new Error('A MongoDB replica set or sharded cluster is required.');
+  try {
+    await mongoose.connect(uri, {
+      serverSelectionTimeoutMS: DATABASE.serverSelectionTimeoutMs,
+    });
+    await checkDatabase();
+  } catch (error) {
+    if (error instanceof DatabaseConnectionError) throw error;
+    throw new DatabaseConnectionError(MESSAGES.startup.database, {
+      cause: error,
+    });
   }
-
-  await checkDatabase();
 }
 
 export async function checkDatabase(): Promise<void> {
-  await getConnectedDatabase().command(
-    { ping: 1 },
-    { timeoutMS: HEALTH_TIMEOUT_MS },
-  );
+  const topology: {
+    setName?: unknown;
+    msg?: unknown;
+    isWritablePrimary?: unknown;
+  } = await getConnectedDatabase()
+    .admin()
+    .command({ hello: 1 }, { timeoutMS: DATABASE.healthTimeoutMs });
+
+  if (
+    topology.msg !== DATABASE.mongosIdentifier &&
+    (typeof topology.setName !== 'string' ||
+      topology.isWritablePrimary !== true)
+  ) {
+    throw new DatabaseConnectionError(MESSAGES.startup.replica);
+  }
 }
 
 export async function closeDatabase(): Promise<void> {
   await mongoose.disconnect();
 }
 
+export async function closeDatabaseOnExit(): Promise<void> {
+  try {
+    await closeDatabase();
+  } catch {
+    console.error(MESSAGES.startup.databaseShutdown);
+    process.exitCode = 1;
+  }
+}
+
 export function getConnectedDatabase() {
   const { db, readyState } = mongoose.connection;
 
   if (readyState !== mongoose.ConnectionStates.connected || !db) {
-    throw new Error('MongoDB is disconnected.');
+    throw new DatabaseConnectionError(MESSAGES.startup.disconnected);
   }
 
   return db;

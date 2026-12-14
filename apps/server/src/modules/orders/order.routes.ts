@@ -7,6 +7,7 @@ import {
   paginationSchema,
   validate,
 } from '../../common/http/validate.js';
+import { API_ROUTES, HTTP, SERVER } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
 import { authenticatedUser, requireAuth } from '../auth/auth.routes.js';
 import { versionSchema } from '../cart/cart.service.js';
@@ -25,7 +26,7 @@ export function orderRoutes(settings: Settings) {
     );
     res.json({ success: true, ...result });
   });
-  router.get('/:orderId', async (req, res) => {
+  router.get(API_ROUTES.orderId, async (req, res) => {
     sendSuccess(
       res,
       await getOrder(
@@ -34,18 +35,22 @@ export function orderRoutes(settings: Settings) {
       ),
     );
   });
-  router.post('/checkout', requestLimit(30), async (req, res) => {
-    const { cartVersion } = validate(checkoutSchema, req.body);
-    const { idempotencyKey } = validate(keySchema, {
-      idempotencyKey: req.get('Idempotency-Key'),
-    });
-    const result = await checkout(
-      authenticatedUser(res),
-      cartVersion,
-      idempotencyKey,
-      settings,
-    );
-    sendSuccess(res, result.data, result.status);
-  });
+  router.post(
+    API_ROUTES.checkout,
+    requestLimit(SERVER.rateLimits.checkout),
+    async (req, res) => {
+      const { cartVersion } = validate(checkoutSchema, req.body);
+      const { idempotencyKey } = validate(keySchema, {
+        idempotencyKey: req.get(HTTP.headers.idempotencyKey),
+      });
+      const result = await checkout(
+        authenticatedUser(res),
+        cartVersion,
+        idempotencyKey,
+        settings,
+      );
+      sendSuccess(res, result.data, result.status);
+    },
+  );
   return router;
 }

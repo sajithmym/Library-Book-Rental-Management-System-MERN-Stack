@@ -1,5 +1,6 @@
 import { MongoServerError } from 'mongodb';
 import type { Db } from 'mongodb';
+import { DATABASE, MESSAGES } from '../config/settings.js';
 import { createLibraryCollections } from './001-library-collections.js';
 
 const migrations = [
@@ -11,7 +12,7 @@ interface AppliedMigration {
   appliedAt: Date;
 }
 
-const ledgerName = 'schemaMigrations';
+const ledgerName = DATABASE.collections.migrations;
 
 export class MigrationError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -28,9 +29,7 @@ export async function getMigrationStatus(db: Db) {
     .toArray();
 
   if (applied.some(({ _id }, index) => _id !== migrations[index]?.id)) {
-    throw new MigrationError(
-      'The database migration history does not match this version of the application.',
-    );
+    throw new MigrationError(MESSAGES.migrations.history);
   }
 
   return {
@@ -42,9 +41,7 @@ export async function getMigrationStatus(db: Db) {
 export async function requireCurrentDatabaseSchema(db: Db) {
   const { pending } = await getMigrationStatus(db);
   if (pending.length) {
-    throw new MigrationError(
-      'Database migrations are pending. Run npm run db:migrate before starting the library.',
-    );
+    throw new MigrationError(MESSAGES.migrations.pending);
   }
 }
 

@@ -25,6 +25,7 @@ export const ERROR_CODES = {
   resourceConflict: 'RESOURCE_CONFLICT',
   fileTooLarge: 'FILE_TOO_LARGE',
   unsupportedFile: 'UNSUPPORTED_FILE_TYPE',
+  unsupportedMediaType: 'UNSUPPORTED_MEDIA_TYPE',
   rateLimited: 'RATE_LIMITED',
   routeNotFound: 'ROUTE_NOT_FOUND',
   payloadTooLarge: 'PAYLOAD_TOO_LARGE',

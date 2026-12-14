@@ -2,7 +2,8 @@ import bcrypt from 'bcrypt';
 import { ROLES } from '@library/shared';
 import {
   connectDatabase,
-  closeDatabase,
+  DatabaseConnectionError,
+  closeDatabaseOnExit,
   getConnectedDatabase,
 } from '../config/db.js';
 import { loadRuntimeConfig } from '../config/env.js';
@@ -11,23 +12,24 @@ import {
   MigrationError,
   requireCurrentDatabaseSchema,
 } from '../migrations/migrations.js';
-import { loadSettings } from '../config/settings.js';
+import {
+  ConfigurationError,
+  loadSettings,
+  MESSAGES,
+} from '../config/settings.js';
 import { registerSchema } from '../modules/auth/auth.service.js';
 
 try {
   const runtime = loadRuntimeConfig();
   const settings = loadSettings();
   if (settings.NODE_ENV === 'production')
-    throw new Error('Admin seeding is for local development.');
+    throw new ConfigurationError(MESSAGES.seed.adminDevelopment);
   const input = registerSchema.safeParse({
-    name: 'Demo librarian',
+    name: MESSAGES.seed.librarian,
     email: process.env.SEED_ADMIN_EMAIL,
     password: process.env.SEED_ADMIN_PASSWORD,
   });
-  if (!input.success)
-    throw new Error(
-      'Set valid SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD values.',
-    );
+  if (!input.success) throw new ConfigurationError(MESSAGES.seed.credentials);
   await connectDatabase(runtime.MONGODB_URI);
   await requireCurrentDatabaseSchema(getConnectedDatabase());
   const { email, name, password } = input.data;
@@ -52,25 +54,21 @@ try {
       user?.role !== ROLES.admin ||
       !(await bcrypt.compare(password, user.passwordHash))
     ) {
-      throw new Error(
-        'An existing account uses this email with a different role or password.',
-      );
+      throw new ConfigurationError(MESSAGES.seed.conflict);
     }
   }
   console.info(
-    result.upsertedCount
-      ? 'Demo librarian created.'
-      : 'Demo librarian already exists.',
+    result.upsertedCount ? MESSAGES.seed.created : MESSAGES.seed.exists,
   );
 } catch (error) {
   console.error(
     error instanceof MigrationError ||
-      (error instanceof Error &&
-        /^(Admin seeding|Set valid|An existing)/.test(error.message))
+      error instanceof ConfigurationError ||
+      error instanceof DatabaseConnectionError
       ? error.message
-      : 'Demo librarian setup failed. Check MongoDB and the local settings.',
+      : MESSAGES.seed.adminFailure,
   );
   process.exitCode = 1;
 } finally {
-  await closeDatabase();
+  await closeDatabaseOnExit();
 }

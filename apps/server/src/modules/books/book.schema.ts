@@ -1,5 +1,6 @@
 import { AVAILABILITY, CATEGORIES, FORMATS, LIMITS } from '@library/shared';
 import { z } from 'zod';
+import { COVER, MESSAGES } from '../../config/settings.js';
 import { paginationSchema } from '../../common/http/validate.js';
 
 export const bookSchema = z.strictObject({
@@ -9,7 +10,8 @@ export const bookSchema = z.strictObject({
   category: z.enum(CATEGORIES),
   seedKey: z
     .string()
-    .regex(/^[a-z0-9-]{1,60}$/)
+    .max(COVER.seedKeyMaxLength)
+    .regex(/^[a-z0-9-]+$/)
     .optional(),
   formats: z
     .array(
@@ -23,7 +25,7 @@ export const bookSchema = z.strictObject({
     .refine(
       (entries) =>
         new Set(entries.map((entry) => entry.format)).size === entries.length,
-      'Each format may only appear once.',
+      MESSAGES.api.bookFormats,
     ),
 });
 export const bookQuerySchema = paginationSchema.extend({

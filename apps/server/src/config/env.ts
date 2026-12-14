@@ -1,13 +1,19 @@
 import { loadEnvFile } from 'node:process';
 import { DEFAULT_API_PORT } from '@library/shared';
 import { z } from 'zod';
+import { ConfigurationError, DEFAULTS, MESSAGES, SERVER } from './settings.js';
 
 const envSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'test', 'production'])
-    .default('development'),
-  API_HOST: z.string().trim().min(1).default('127.0.0.1'),
-  PORT: z.coerce.number().int().min(1).max(65535).default(DEFAULT_API_PORT),
+    .default(DEFAULTS.environment),
+  API_HOST: z.string().trim().min(1).default(SERVER.loopbackHost),
+  PORT: z.coerce
+    .number()
+    .int()
+    .min(DEFAULTS.port.min)
+    .max(DEFAULTS.port.max)
+    .default(DEFAULT_API_PORT),
   MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\/\S+$/),
 });
 
@@ -21,7 +27,9 @@ export function loadRuntimeConfig() {
         'code' in error &&
         error.code === 'ENOENT'
       )) {
-        throw new Error('Could not read the root .env file.', { cause: error });
+        throw new ConfigurationError(MESSAGES.startup.envFile, {
+          cause: error,
+        });
       }
     }
   }
@@ -34,7 +42,9 @@ export function loadConfig(source: NodeJS.ProcessEnv) {
 
   if (!result.success) {
     const keys = result.error.issues.map((issue) => issue.path.join('.'));
-    throw new Error(`Check the environment variables: ${keys.join(', ')}.`);
+    throw new ConfigurationError(
+      MESSAGES.startup.runtimeSettings + keys.join(', ') + '.',
+    );
   }
 
   return result.data;

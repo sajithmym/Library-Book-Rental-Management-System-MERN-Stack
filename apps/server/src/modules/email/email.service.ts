@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import { EMAIL, MESSAGES } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
 import type { OrderRecord } from '../../config/models.js';
 import { renderConfirmation } from './email.template.js';
@@ -18,10 +19,7 @@ export function createEmailService(settings: Settings) {
     ...(settings.SMTP_USER && settings.SMTP_PASS
       ? { auth: { user: settings.SMTP_USER, pass: settings.SMTP_PASS } }
       : {}),
-    dnsTimeout: 5000,
-    connectionTimeout: 8000,
-    greetingTimeout: 8000,
-    socketTimeout: 20_000,
+    ...EMAIL.smtpTimeouts,
     disableFileAccess: true,
     disableUrlAccess: true,
   });
@@ -38,8 +36,9 @@ export function createEmailService(settings: Settings) {
         (address) => address.toLowerCase() === recipient.toLowerCase(),
       )
     ) {
-      throw Object.assign(new Error('Recipient rejected'), {
-        responseCode: 550,
+      throw Object.assign(new Error(MESSAGES.logs.recipientRejected), {
+        responseCode: EMAIL.rejectedRecipientStatus,
+        command: EMAIL.recipientCommand,
       });
     }
   };

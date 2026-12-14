@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { sendSuccess } from '../../common/http/respond.js';
 import { objectId, validate } from '../../common/http/validate.js';
+import { API_ROUTES } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
 import { authenticatedUser, requireAuth } from '../auth/auth.routes.js';
 import {
@@ -27,7 +28,7 @@ export function cartRoutes(settings: Settings) {
       ),
     );
   });
-  router.post('/items', async (req, res) => {
+  router.post(API_ROUTES.cartItems, async (req, res) => {
     const { expectedVersion, quantity, ...key } = validate(addSchema, req.body);
     const cart = await changeCart(
       objectId(authenticatedUser(res).id),
@@ -37,7 +38,7 @@ export function cartRoutes(settings: Settings) {
     );
     sendSuccess(res, await cartDto(cart, settings));
   });
-  router.patch('/items/:bookId/:format', async (req, res) => {
+  router.patch(API_ROUTES.cartLine, async (req, res) => {
     const key = validate(lineSchema, req.params);
     const { expectedVersion, quantity } = validate(editSchema, req.body);
     const cart = await changeCart(
@@ -48,7 +49,7 @@ export function cartRoutes(settings: Settings) {
     );
     sendSuccess(res, await cartDto(cart, settings));
   });
-  router.delete('/items/:bookId/:format', async (req, res) => {
+  router.delete(API_ROUTES.cartLine, async (req, res) => {
     const key = validate(lineSchema, req.params);
     const { expectedVersion } = validate(removeSchema, req.query);
     const cart = await changeCart(
@@ -59,7 +60,7 @@ export function cartRoutes(settings: Settings) {
     );
     sendSuccess(res, await cartDto(cart, settings));
   });
-  router.post('/merge', async (req, res) => {
+  router.post(API_ROUTES.cartMerge, async (req, res) => {
     const cart = await mergeCart(
       objectId(authenticatedUser(res).id),
       validate(mergeSchema, req.body),

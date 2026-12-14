@@ -15,6 +15,7 @@ import { duplicateKey, objectId } from '../../common/http/validate.js';
 import type { paginationSchema } from '../../common/http/validate.js';
 import { models } from '../../config/models.js';
 import type { OrderLine, OrderRecord } from '../../config/models.js';
+import { DATABASE, HTTP, MILLISECONDS, SERVER } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
 import { lineKey } from '../cart/cart.service.js';
 
@@ -53,7 +54,7 @@ export async function checkout(
   const userId = objectId(user.id);
   const { orders, carts, books, emailJobs } = models();
   const key = { userId, idempotencyKey };
-  const requestHash = createHash('sha256')
+  const requestHash = createHash(SERVER.hashAlgorithm)
     .update(String(cartVersion))
     .digest('hex');
   function replay(order: WithId<OrderRecord>) {
@@ -64,22 +65,26 @@ export async function checkout(
 
   const existing = await orders.findOne(key);
   if (existing)
-    return { data: await withEmailStatus(replay(existing).order), status: 200 };
+    return {
+      data: await withEmailStatus(replay(existing).order),
+      status: HTTP.ok,
+    };
 
   const orderDate = new Date();
   const dueDate = new Date(
-    orderDate.getTime() + settings.RENTAL_DAYS * 86_400_000,
+    orderDate.getTime() + settings.RENTAL_DAYS * MILLISECONDS.day,
   );
   let result: { order: WithId<OrderRecord>; replayed: boolean };
   try {
     result = await mongoose.connection.getClient().withSession((session) =>
       session.withTransaction(async () => {
+        // Check replay before the cart because a successful checkout clears it.
         const stored = await orders.findOne(key, { session });
         if (stored) return replay(stored);
         const cart = await carts.findOne({ userId }, { session });
-        if (!cart?.items.length) throw new AppError(ERROR_CODES.cartEmpty);
-        if (cart.version !== cartVersion)
+        if (cart && cart.version !== cartVersion)
           throw new AppError(ERROR_CODES.cartChanged);
+        if (!cart?.items.length) throw new AppError(ERROR_CODES.cartEmpty);
 
         const items: OrderLine[] = [];
         for (const line of cart.items.toSorted((a, b) =>
@@ -145,16 +150,19 @@ export async function checkout(
   } catch (error) {
     const uncertain =
       error instanceof MongoError &&
-      (error.hasErrorLabel('UnknownTransactionCommitResult') ||
-        error.hasErrorLabel('TransientTransactionError'));
+      (error.hasErrorLabel(DATABASE.transactionLabels.uncertainCommit) ||
+        error.hasErrorLabel(DATABASE.transactionLabels.retryable));
     if (!duplicateKey(error) && !uncertain) throw error;
     const stored = await orders.findOne(key);
-    if (!stored) throw new AppError(ERROR_CODES.serviceUnavailable);
+    if (!stored)
+      throw new AppError(ERROR_CODES.serviceUnavailable, undefined, {
+        cause: error,
+      });
     result = replay(stored);
   }
   return {
     data: await withEmailStatus(result.order),
-    status: result.replayed ? 200 : 201,
+    status: result.replayed ? HTTP.ok : HTTP.created,
   };
 }
 
@@ -175,8 +183,9 @@ export async function listOrders(
       .sort({ orderDate: -1, _id: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
+      .maxTimeMS(DATABASE.queryTimeoutMs)
       .toArray(),
-    orders.countDocuments({ userId }),
+    orders.countDocuments({ userId }, { maxTimeMS: DATABASE.queryTimeoutMs }),
   ]);
   const jobs = await emailJobs
     .find(

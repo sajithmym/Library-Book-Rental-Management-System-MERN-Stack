@@ -12,6 +12,7 @@ import {
 } from '../../common/http/validate.js';
 import { models } from '../../config/models.js';
 import type { CartLine, CartRecord } from '../../config/models.js';
+import { MESSAGES, SERVER } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
 import { coverUrl } from '../books/book.service.js';
 
@@ -51,7 +52,7 @@ export const mergeSchema = z.strictObject({
     .max(LIMITS.cartLines)
     .refine(
       (items) => new Set(items.map(lineKey)).size === items.length,
-      'A book and format can appear only once.',
+      MESSAGES.api.cartDuplicates,
     ),
 });
 type LineKey = Pick<CartItemInput, 'bookId' | 'format'>;
@@ -62,24 +63,22 @@ export function lineKey(item: {
   return item.bookId.toString() + ':' + item.format;
 }
 
-export async function getCart(userId: ObjectId): Promise<CartRecord> {
-  const { carts } = models();
-  try {
-    await carts.updateOne(
-      { userId },
-      { $setOnInsert: { version: 0, items: [], updatedAt: new Date() } },
-      { upsert: true },
-    );
-  } catch (error) {
-    if (!duplicateKey(error)) throw error;
-  }
-  const cart = await carts.findOne({ userId });
-  if (!cart) throw new AppError(ERROR_CODES.serviceUnavailable);
-  return cart;
+type CartSnapshot = Pick<CartRecord, 'userId' | 'version' | 'items'>;
+
+export async function getCart(
+  userId: ObjectId,
+  session?: ClientSession,
+): Promise<CartSnapshot> {
+  const cart = await models().carts.findOne(
+    { userId },
+    session ? { session } : {},
+  );
+  // A never-used cart is version zero. Reads and failed mutations leave no row.
+  return cart ?? { userId, version: 0, items: [] };
 }
 
 export async function cartDto(
-  cart: CartRecord,
+  cart: CartSnapshot,
   settings: Settings,
 ): Promise<CartDto> {
   const ids = [
@@ -87,9 +86,11 @@ export async function cartDto(
       cart.items.map((item) => [item.bookId.toHexString(), item.bookId]),
     ).values(),
   ];
-  const books = await models()
-    .books.find({ _id: { $in: ids } })
-    .toArray();
+  const books = ids.length
+    ? await models()
+        .books.find({ _id: { $in: ids } })
+        .toArray()
+    : [];
   const byId = new Map(books.map((book) => [book._id.toHexString(), book]));
   const items = cart.items.map((item) => {
     const bookId = item.bookId.toHexString();
@@ -102,7 +103,7 @@ export async function cartDto(
       format: item.format,
       quantity: item.quantity,
       availableCopies,
-      title: book?.title ?? 'Unavailable book',
+      title: book?.title ?? MESSAGES.api.unavailableBook,
       coverUrl: book ? coverUrl(book._id) : null,
       isAvailable: availableCopies >= item.quantity,
       unitFeeMinor: settings.RENTAL_FEE_MINOR,
@@ -124,13 +125,17 @@ function assertQuantity(quantity: number) {
     throw new AppError(ERROR_CODES.validation, [
       {
         field: 'quantity',
-        message: 'A cart line allows up to ' + LIMITS.quantity + ' copies.',
+        message: MESSAGES.api.cartQuantity,
       },
     ]);
   }
 }
 
-async function validateStock(items: CartLine[], session?: ClientSession) {
+async function validateStock(
+  items: CartLine[],
+  field: (index: number) => string,
+  session?: ClientSession,
+) {
   const books = await models()
     .books.find(
       { _id: { $in: items.map((item) => item.bookId) } },
@@ -148,8 +153,8 @@ async function validateStock(items: CartLine[], session?: ClientSession) {
     if (available < item.quantity) {
       throw new AppError(ERROR_CODES.insufficientStock, [
         {
-          field: 'items.' + index + '.quantity',
-          message: 'Available copies: ' + available + '.',
+          field: field(index),
+          message: MESSAGES.api.availableCopies(available),
         },
       ]);
     }
@@ -157,7 +162,7 @@ async function validateStock(items: CartLine[], session?: ClientSession) {
 }
 
 async function writeCart(
-  cart: CartRecord,
+  cart: CartSnapshot,
   items: CartLine[],
   session?: ClientSession,
 ): Promise<CartRecord> {
@@ -165,7 +170,7 @@ async function writeCart(
     throw new AppError(ERROR_CODES.validation, [
       {
         field: 'items',
-        message: 'The cart is limited to ' + LIMITS.cartLines + ' lines.',
+        message: MESSAGES.api.cartSize,
       },
     ]);
   }
@@ -173,9 +178,10 @@ async function writeCart(
   const changed = await models().carts.updateOne(
     { userId: cart.userId, version: cart.version },
     { $inc: { version: 1 }, $set: { items, updatedAt } },
-    session ? { session } : {},
+    { ...(session ? { session } : {}), upsert: cart.version === 0 },
   );
-  if (!changed.modifiedCount) throw new AppError(ERROR_CODES.cartChanged);
+  if (!changed.modifiedCount && !changed.upsertedCount)
+    throw new AppError(ERROR_CODES.cartChanged);
   return { ...cart, items, updatedAt, version: cart.version + 1 };
 }
 
@@ -200,26 +206,31 @@ export async function changeCart(
         ? (current?.quantity ?? 0) + action.quantity
         : action.quantity;
     const line = { bookId: objectId(key.bookId), format: key.format, quantity };
-    if (quantity > (current?.quantity ?? 0)) await validateStock([line]);
+    if (quantity > (current?.quantity ?? 0))
+      await validateStock([line], () => 'quantity');
     if (current) items.splice(cart.items.indexOf(current), 0, line);
     else items.push(line);
   }
-  return writeCart(cart, items);
+  try {
+    return await writeCart(cart, items);
+  } catch (error) {
+    if (duplicateKey(error)) throw new AppError(ERROR_CODES.cartChanged);
+    throw error;
+  }
 }
 
 export async function mergeCart(
   userId: ObjectId,
   input: z.infer<typeof mergeSchema>,
 ) {
-  const { carts, receipts } = models();
+  const { receipts } = models();
   const { mergeId } = input;
   const normalized = input.items.toSorted((a, b) =>
     lineKey(a).localeCompare(lineKey(b)),
   );
-  const payloadHash = createHash('sha256')
+  const payloadHash = createHash(SERVER.hashAlgorithm)
     .update(JSON.stringify(normalized))
     .digest('hex');
-  await getCart(userId);
 
   try {
     return await mongoose.connection.getClient().withSession((session) =>
@@ -230,12 +241,11 @@ export async function mergeCart(
         );
         if (receipt && receipt.payloadHash !== payloadHash)
           throw new AppError(ERROR_CODES.idempotencyConflict);
-        const cart = await carts.findOne({ userId }, { session });
-        if (!cart) throw new AppError(ERROR_CODES.serviceUnavailable);
+        const cart = await getCart(userId, session);
         if (receipt) return cart;
 
         const lines = new Map(cart.items.map((line) => [lineKey(line), line]));
-        const changed = normalized.map((item) => {
+        const changed = input.items.map((item) => {
           const key = lineKey(item);
           const line = {
             bookId: objectId(item.bookId),
@@ -245,7 +255,11 @@ export async function mergeCart(
           lines.set(key, line);
           return line;
         });
-        await validateStock(changed, session);
+        await validateStock(
+          changed,
+          (index) => 'items.' + index + '.quantity',
+          session,
+        );
         const result = await writeCart(cart, [...lines.values()], session);
         await receipts.insertOne(
           { userId, mergeId, payloadHash, appliedAt: new Date() },
@@ -257,7 +271,7 @@ export async function mergeCart(
   } catch (error) {
     if (!duplicateKey(error)) throw error;
     const receipt = await receipts.findOne({ userId, mergeId });
-    if (!receipt) throw error;
+    if (!receipt) throw new AppError(ERROR_CODES.cartChanged);
     if (receipt.payloadHash !== payloadHash)
       throw new AppError(ERROR_CODES.idempotencyConflict);
     return getCart(userId);

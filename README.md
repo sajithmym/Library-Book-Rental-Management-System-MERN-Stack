@@ -78,7 +78,12 @@ screen to test rentals. A librarian can use the same public rental workflow.
 | `EMAIL_POLL_MS`                                                                | Poll interval for the worker. Default two seconds.                                                                                                               |
 | `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`                                      | Local seeding only. Keep these values private.                                                                                                                   |
 
-For production, run `npm run build`, serve `apps/client/dist` over HTTPS
+Server defaults, request limits and timeouts, route segments, and public error
+messages are defined in `apps/server/src/config/settings.ts`. Set
+environment-specific values and secrets through the environment or the ignored
+root `.env` file. Shared reader rules, enums, and API types live in `packages/shared`.
+
+For production, run `NODE_ENV=production npm run build`, serve `apps/client/dist` over HTTPS
 with an SPA history fallback, and proxy `/api/v1` to the same-origin API.
 Apply migrations with `node apps/server/dist/migrations/cli.js apply` before
 starting `npm run start:api` and `npm run start:worker` as separate processes.
@@ -96,6 +101,13 @@ JSON successes return `{ "success": true, "data": ... }`. Lists also include
 `meta` with page, limit, totalItems and totalPages. Errors return
 `{ "success": false, "error": { "code": "...", "message": "...", "requestId": "..." } }`,
 with optional field details and an `X-Request-Id` response header.
+
+Use the request ID to match an API error with server diagnostics. Invalid input
+can include a specific field and how to correct it. Malformed multipart uploads
+return `400`, oversized requests return `413`, and unsupported content returns
+`415`. A `429` includes a `Retry-After` interval. Database outages return `503`
+with a retry message. Server diagnostics record the route and error code and
+omit request bodies, query values, cookies, and raw database errors.
 
 | Method and route                             | Access           | Input                                                             |
 | -------------------------------------------- | ---------------- | ----------------------------------------------------------------- |
@@ -142,7 +154,8 @@ with `-b "$jar" -H "Origin: $origin" "$api/books"`.
 - Catalog listing limits and escapes literal searches. Format and availability
   must match the same copy variant. Offset pagination can shift as books change.
 - Guest carts are device-local. Authenticated carts are versioned per user.
-  Guest merge stores a receipt and applies the affected items atomically.
+  A new cart reads as empty at version zero and is persisted on its first
+  successful write. Guest merge stores a receipt and applies the affected items atomically.
   Cross-tab guest cart edits can still be last-write-wins.
 - Checkout writes stock, order, cart and one email job in a single MongoDB
   transaction. A same-key retry returns the original order, including after the
@@ -150,6 +163,8 @@ with `-b "$jar" -H "Origin: $origin" "$api/books"`.
 - The mail worker claims jobs with leases and bounded backoff. SMTP acceptance
   can precede an interrupted status update, so duplicates remain possible.
   The application reports SMTP acceptance, not delivery to an inbox.
+  An SMTP permanent recipient rejection stops retries for that job. Transport,
+  server, and SMTP authentication errors retry up to the configured attempt limit.
 - Logout clears the cookie. A copied valid JWT stays usable until its TTL
   expires. Production deployments require HTTPS.
 - `npm run audit:covers` previews stale GridFS files and incomplete chunks older
@@ -179,17 +194,9 @@ To verify the assignment, seed the catalog, combine a search with format and
 availability filters, add a book while logged out, register and merge the
 guest cart, and confirm a rental. Check that history contains the order and
 that the local mail inbox contains the same title, format, quantity, fee,
-rental date and due date. The isolated integration suite exercises roles,
-cover uploads and replacement, same-variant search, cart conflicts, merge
-replays, stock contention, rollback and worker leases. Migration coverage includes a fresh database, existing indexes,
-repeat runs, safe resumption after a conflict, and mismatched histories.
-
-### Completion checks
-
-The implementation passed formatting, lint, TypeScript checks, the production
-build, 15 default tests and eight replica-set integration tests. Browser
-verification covered the catalog, account screens and cart at 320 and 768 px,
-catalog filters and pagination at 1440 px, and the full rental flow at 360 px.
-Both development and compiled preview flows were exercised with local MongoDB
-and Mailpit. A browser retry after an interrupted response recovered the same
-saved order and the SMTP inbox contained its confirmation.
+rental date and due date. The default server tests cover request diagnostics,
+validation, readiness, and rate limiting. The replica-set integration suite
+covers authentication and roles, cover uploads and replacement, same-variant
+search, cart edits and conflicts, merge replay, checkout contention and rollback,
+and email retries and leases. Migration tests cover a fresh database, existing
+indexes, repeat runs, safe resumption after a conflict, and mismatched histories.

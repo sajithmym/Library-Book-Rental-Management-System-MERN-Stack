@@ -7,6 +7,7 @@ import type {
 } from '@library/shared';
 import type { ObjectId } from 'mongodb';
 import { getConnectedDatabase } from './db.js';
+import { DATABASE } from './settings.js';
 
 export interface UserRecord {
   name: string;
@@ -73,11 +74,11 @@ export interface EmailJob {
 export function models() {
   const db = getConnectedDatabase();
   return {
-    users: db.collection<UserRecord>('users'),
-    books: db.collection<BookRecord>('books'),
-    carts: db.collection<CartRecord>('carts'),
-    receipts: db.collection<MergeReceipt>('cartMergeReceipts'),
-    orders: db.collection<OrderRecord>('orders'),
-    emailJobs: db.collection<EmailJob>('emailJobs'),
+    users: db.collection<UserRecord>(DATABASE.collections.users),
+    books: db.collection<BookRecord>(DATABASE.collections.books),
+    carts: db.collection<CartRecord>(DATABASE.collections.carts),
+    receipts: db.collection<MergeReceipt>(DATABASE.collections.receipts),
+    orders: db.collection<OrderRecord>(DATABASE.collections.orders),
+    emailJobs: db.collection<EmailJob>(DATABASE.collections.emailJobs),
   };
 }

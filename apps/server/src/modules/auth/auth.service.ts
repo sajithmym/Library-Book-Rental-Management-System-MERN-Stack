@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { ERROR_CODES, LIMITS, ROLES } from '@library/shared';
@@ -7,6 +8,7 @@ import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { models } from '../../config/models.js';
 import type { UserRecord } from '../../config/models.js';
+import { AUTH, MESSAGES } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
 import { AppError } from '../../common/http/errors.js';
 import { duplicateKey, idSchema } from '../../common/http/validate.js';
@@ -17,11 +19,11 @@ const password = z
   .min(LIMITS.passwordMin)
   .refine(
     (value) => Buffer.byteLength(value) <= LIMITS.passwordBytes,
-    'Use a password of no more than 72 UTF-8 bytes.',
+    MESSAGES.api.passwordBytes,
   );
 export const loginSchema = z.strictObject({ email, password });
 export const registerSchema = loginSchema.extend({
-  name: z.string().trim().min(2).max(LIMITS.name),
+  name: z.string().trim().min(AUTH.minimumNameCharacters).max(LIMITS.name),
 });
 
 export function userDto(
@@ -67,7 +69,15 @@ export async function login(
   if (!hash) {
     let dummy = dummyHashes.get(settings.BCRYPT_ROUNDS);
     if (!dummy) {
-      dummy = bcrypt.hash('unusable-dummy-password', settings.BCRYPT_ROUNDS);
+      dummy = bcrypt
+        .hash(
+          randomBytes(AUTH.secretBytes).toString('base64url'),
+          settings.BCRYPT_ROUNDS,
+        )
+        .catch((error: unknown) => {
+          dummyHashes.delete(settings.BCRYPT_ROUNDS);
+          throw error;
+        });
       dummyHashes.set(settings.BCRYPT_ROUNDS, dummy);
     }
     hash = await dummy;
@@ -81,7 +91,7 @@ export function signSession(user: UserDto, settings: Settings): string {
   return jwt.sign({}, settings.JWT_SECRET, {
     subject: user.id,
     expiresIn: settings.JWT_TTL_SECONDS,
-    algorithm: 'HS256',
+    algorithm: AUTH.algorithm,
     audience: settings.JWT_AUDIENCE,
     issuer: settings.JWT_ISSUER,
   });
@@ -104,7 +114,7 @@ export async function readSession(
 function verifySession(value: string, settings: Settings): ObjectId {
   try {
     const payload = jwt.verify(value, settings.JWT_SECRET, {
-      algorithms: ['HS256'],
+      algorithms: [AUTH.algorithm],
       issuer: settings.JWT_ISSUER,
       audience: settings.JWT_AUDIENCE,
     });

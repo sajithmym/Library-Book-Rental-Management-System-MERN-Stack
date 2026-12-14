@@ -3,22 +3,33 @@ import type { RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { AppError } from './errors.js';
 
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+import { HTTP } from '../../config/settings.js';
+
+const safeMethods = new Set<string>(HTTP.readOnlyMethods);
 
 export function requireOrigin(origin: string): RequestHandler {
   return (req, _res, next) => {
-    if (!SAFE_METHODS.has(req.method) && req.get('origin') !== origin) {
+    if (
+      !safeMethods.has(req.method) &&
+      req.get(HTTP.headers.origin) !== origin
+    ) {
       throw new AppError(ERROR_CODES.originNotAllowed);
     }
     next();
   };
 }
 
-export function requestLimit(limit: number, windowMs = 60_000): RequestHandler {
+export function requestLimit({
+  limit,
+  windowMs,
+}: {
+  limit: number;
+  windowMs: number;
+}): RequestHandler {
   return rateLimit({
     windowMs,
     limit,
-    standardHeaders: 'draft-8',
+    standardHeaders: HTTP.rateLimitHeaders,
     legacyHeaders: false,
     handler: (_req, _res, next) => next(new AppError(ERROR_CODES.rateLimited)),
   });

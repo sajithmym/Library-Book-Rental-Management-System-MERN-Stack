@@ -2,6 +2,7 @@ import { ERROR_CODES, LIMITS } from '@library/shared';
 import { MongoServerError, ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { AppError } from './errors.js';
+import { DATABASE, MESSAGES } from '../../config/settings.js';
 
 export function validate<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
@@ -10,7 +11,10 @@ export function validate<T>(schema: z.ZodType<T>, input: unknown): T {
     ERROR_CODES.validation,
     result.error.issues.map((issue) => ({
       field: issue.path.join('.'),
-      message: issue.message,
+      message:
+        issue.code === 'unrecognized_keys'
+          ? MESSAGES.api.unknownFields
+          : issue.message,
     })),
   );
 }
@@ -41,5 +45,8 @@ export const paginationSchema = z.strictObject({
 });
 
 export function duplicateKey(error: unknown): boolean {
-  return error instanceof MongoServerError && error.code === 11000;
+  return (
+    error instanceof MongoServerError &&
+    error.code === DATABASE.duplicateKeyCode
+  );
 }

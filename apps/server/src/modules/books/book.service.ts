@@ -4,13 +4,20 @@ import type { Filter, WithId, ObjectId } from 'mongodb';
 import type { z } from 'zod';
 import { AppError } from '../../common/http/errors.js';
 import { duplicateKey } from '../../common/http/validate.js';
+import { API_ROUTES, DATABASE } from '../../config/settings.js';
 import { models } from '../../config/models.js';
 import type { BookRecord } from '../../config/models.js';
 import type { bookSchema, bookQuerySchema } from './book.schema.js';
 import { deleteUnusedCover, storeCover } from './cover.service.js';
 
 export function coverUrl(bookId: ObjectId) {
-  return API_BASE_PATH + '/books/' + bookId.toHexString() + '/cover';
+  return (
+    API_BASE_PATH +
+    API_ROUTES.books +
+    '/' +
+    bookId.toHexString() +
+    API_ROUTES.cover
+  );
 }
 export function bookDto(record: WithId<BookRecord>): BookDto {
   const { _id, title, author, description, category, formats } = record;
@@ -56,9 +63,9 @@ export async function listBooks(query: z.infer<typeof bookQuerySchema>) {
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
-      .maxTimeMS(2000)
+      .maxTimeMS(DATABASE.queryTimeoutMs)
       .toArray(),
-    books.countDocuments(filter, { maxTimeMS: 2000 }),
+    books.countDocuments(filter, { maxTimeMS: DATABASE.queryTimeoutMs }),
   ]);
   return {
     data: rows.map(bookDto),

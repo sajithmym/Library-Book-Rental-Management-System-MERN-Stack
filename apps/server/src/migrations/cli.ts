@@ -1,8 +1,10 @@
 import {
-  closeDatabase,
+  closeDatabaseOnExit,
   connectDatabase,
+  DatabaseConnectionError,
   getConnectedDatabase,
 } from '../config/db.js';
+import { ConfigurationError, DATABASE, MESSAGES } from '../config/settings.js';
 import { loadRuntimeConfig } from '../config/env.js';
 import {
   applyMigrations,
@@ -11,37 +13,40 @@ import {
 } from './migrations.js';
 
 async function run() {
-  const command = process.argv[2] ?? 'apply';
-  if (!['apply', 'status'].includes(command)) {
-    throw new MigrationError('Use the apply or status migration command.');
+  const { apply, status } = DATABASE.migrationCommands;
+  const command = process.argv[2] ?? apply;
+  if (command !== apply && command !== status) {
+    throw new MigrationError(MESSAGES.migrations.command);
   }
   const { MONGODB_URI } = loadRuntimeConfig();
   await connectDatabase(MONGODB_URI);
   const db = getConnectedDatabase();
 
-  if (command === 'status') {
+  if (command === status) {
     const { applied, pending } = await getMigrationStatus(db);
     for (const { _id, appliedAt } of applied) {
-      console.info('Applied ' + _id + ' at ' + appliedAt.toISOString());
+      console.info(MESSAGES.migrations.applied(_id, appliedAt));
     }
-    for (const id of pending) console.info('Pending ' + id);
+    for (const id of pending) console.info(MESSAGES.migrations.pendingId(id));
     return;
   }
 
   const applied = await applyMigrations(db);
-  for (const id of applied) console.info('Applied ' + id);
-  if (!applied.length) console.info('Database schema is up to date.');
+  for (const id of applied) console.info(MESSAGES.migrations.applied(id));
+  if (!applied.length) console.info(MESSAGES.migrations.upToDate);
 }
 
 try {
   await run();
 } catch (error) {
   console.error(
-    error instanceof MigrationError
+    error instanceof MigrationError ||
+      error instanceof ConfigurationError ||
+      error instanceof DatabaseConnectionError
       ? error.message
-      : 'Database migration command failed. Check the connection and database permissions.',
+      : MESSAGES.migrations.failed,
   );
   process.exitCode = 1;
 } finally {
-  await closeDatabase();
+  await closeDatabaseOnExit();
 }
