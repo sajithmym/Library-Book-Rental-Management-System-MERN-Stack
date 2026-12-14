@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { ERROR_CODES, LIMITS } from '@library/shared';
 import type { ErrorCode } from '@library/shared';
 import { z } from 'zod';
+import { smtpSchema } from './smtp.js';
+import { integer } from './validation.js';
 
 export const MILLISECONDS = {
   second: 1000,
@@ -212,7 +214,6 @@ export const DEFAULTS = {
   rentalDays: { min: 1, max: 365, fallback: 14 },
   rentalFeeMinor: { min: 1, max: 1_000_000_000, fallback: 10000 },
   currency: 'LKR',
-  smtp: { port: 1025, from: 'library@example.test' },
   workerPollMs: { min: 250, max: 60_000, fallback: 2000 },
 } as const;
 
@@ -274,6 +275,13 @@ export const MESSAGES = {
     databaseShutdown: 'MongoDB could not close cleanly.',
     workerFailed: 'Email worker could not start or continue.',
     workerStarted: 'Rental email worker is running.',
+  },
+  smtpCheck: {
+    ready: (provider: string) =>
+      'SMTP connection verified (' + provider + '). No email was sent.',
+    login: 'SMTP login failed. Check the selected mailbox and password.',
+    failed:
+      'SMTP verification failed. Check the provider, network, port and TLS settings.',
   },
   audit: {
     usage: 'Use npm run audit:covers or append -- --delete for cleanup.',
@@ -436,18 +444,6 @@ export const API_ERRORS: Record<
 };
 
 const localSecret = randomBytes(AUTH.localSecretBytes).toString('base64url');
-const integer = (min: number, max: number, fallback: number) =>
-  z
-    .string()
-    .regex(/^[0-9]+$/)
-    .transform(Number)
-    .pipe(z.number().int().min(min).max(max))
-    .default(fallback);
-const bool = z
-  .enum(['true', 'false'])
-  .default('false')
-  .transform((value) => value === 'true');
-export const hostSchema = z.union([z.hostname(), z.ipv4(), z.ipv6()]);
 const schema = z
   .object({
     NODE_ENV: z
@@ -504,22 +500,13 @@ const schema = z
       .refine((value) => Intl.supportedValuesOf('currency').includes(value))
       .default(DEFAULTS.currency),
     MAX_COVER_BYTES: integer(1, LIMITS.coverBytes, LIMITS.coverBytes),
-    SMTP_HOST: hostSchema.default(SERVER.loopbackHost),
-    SMTP_PORT: integer(
-      DEFAULTS.port.min,
-      DEFAULTS.port.max,
-      DEFAULTS.smtp.port,
-    ),
-    SMTP_SECURE: bool,
-    SMTP_USER: z.string().trim().optional(),
-    SMTP_PASS: z.string().optional(),
-    MAIL_FROM: z.email().default(DEFAULTS.smtp.from),
     EMAIL_POLL_MS: integer(
       DEFAULTS.workerPollMs.min,
       DEFAULTS.workerPollMs.max,
       DEFAULTS.workerPollMs.fallback,
     ),
   })
+  .and(smtpSchema)
   .superRefine((value, context) => {
     if (value.NODE_ENV === 'production') {
       if (
@@ -542,20 +529,19 @@ const schema = z
           message: 'Production requires HTTPS.',
         });
       }
-      if (!value.SMTP_USER || !value.SMTP_PASS?.trim()) {
+      if (value.MAIL_PROVIDER === 'mailpit') {
+        context.addIssue({
+          code: 'custom',
+          path: ['MAIL_PROVIDER'],
+          message: 'Mailpit is for local development only.',
+        });
+      } else if (!value.SMTP_USER || !value.SMTP_PASS?.trim()) {
         context.addIssue({
           code: 'custom',
           path: ['SMTP_USER'],
           message: 'Production SMTP authentication is required.',
         });
       }
-    }
-    if (Boolean(value.SMTP_USER) !== Boolean(value.SMTP_PASS)) {
-      context.addIssue({
-        code: 'custom',
-        path: ['SMTP_PASS'],
-        message: 'Configure both SMTP login values.',
-      });
     }
   });
 

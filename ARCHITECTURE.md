@@ -376,6 +376,12 @@ due job with a temporary ownership token called a lease. The worker loads
 the saved order, renders [plain text and HTML](apps/server/src/modules/email/email.template.ts)
 and sends them with [Nodemailer](apps/server/src/modules/email/email.service.ts).
 
+[SMTP configuration](apps/server/src/config/smtp.ts) validates the selected
+[mail profile](README.md#choose-an-email-provider) at startup. The worker
+and `npm run mail:verify` share the same transport settings. Verification
+does not read the job queue or send mail. Jobs store the recipient and order
+ID, so switching providers also affects pending jobs after a worker restart.
+
 - `PENDING` means a job is waiting for its first attempt or a scheduled retry.
 - `PROCESSING` means a worker has claimed the job. An expired lease can be reclaimed.
 - `SENT` means the SMTP server accepted the recipient. Inbox delivery can still fail.

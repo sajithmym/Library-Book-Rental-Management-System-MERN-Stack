@@ -23,6 +23,7 @@
     "format:check": "prettier --check .",
     "typecheck": "npm run build:shared && npm run typecheck -w @library/server -w @library/client",
     "test": "npm run build:shared && npm test -w @library/server -w @library/client",
+    "mail:verify": "npm run build:shared && npm run mail:verify -w @library/server",
     "dev:worker": "npm run dev:worker -w @library/server",
     "start:worker": "npm run start:worker -w @library/server",
     "seed:admin": "npm run seed:admin -w @library/server",

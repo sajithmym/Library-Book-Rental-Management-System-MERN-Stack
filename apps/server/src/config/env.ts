@@ -2,13 +2,8 @@ import { loadEnvFile } from 'node:process';
 import { DEFAULT_API_PORT } from '@library/shared';
 import { MongoClient } from 'mongodb';
 import { z } from 'zod';
-import {
-  ConfigurationError,
-  DEFAULTS,
-  hostSchema,
-  MESSAGES,
-  SERVER,
-} from './settings.js';
+import { hostSchema } from './validation.js';
+import { ConfigurationError, DEFAULTS, MESSAGES, SERVER } from './settings.js';
 
 const envSchema = z
   .object({
@@ -50,7 +45,7 @@ const envSchema = z
     });
   });
 
-export function loadRuntimeConfig() {
+export function loadEnvironmentFile() {
   if (process.env.NODE_ENV !== 'production') {
     try {
       loadEnvFile(new URL('../../../../.env', import.meta.url));
@@ -66,7 +61,10 @@ export function loadRuntimeConfig() {
       }
     }
   }
+}
 
+export function loadRuntimeConfig() {
+  loadEnvironmentFile();
   return loadConfig(process.env);
 }
 

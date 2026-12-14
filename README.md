@@ -1,7 +1,8 @@
 # Library & Book Rental Management System
 
 Browse the catalog, rent books in a demo checkout, and view your rental
-history. Confirmation emails go to a local inbox called Mailpit.
+history. Confirmations go to Mailpit by default. You can also
+[send through a private SMTP server or Gmail](#choose-an-email-provider).
 
 To understand the code, read the [technology and architecture guide](ARCHITECTURE.md).
 It maps the project folders and follows a rental from the React form to
@@ -118,6 +119,78 @@ npm run dev:worker
 You can rerun the seed commands with the same librarian credentials. Existing
 demo books and their stock are preserved.
 
+## Choose an email provider
+
+Edit the **root `.env`** on the machine running the email worker. Keep both
+mailboxes configured and change only `MAIL_PROVIDER` to switch. Keep passwords
+in the private file and leave unused credentials blank. The worker uses one
+provider at a time and never switches automatically after an error.
+
+| Set this value          | Where confirmations go                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `MAIL_PROVIDER=mailpit` | Local testing only. Start Mailpit with `docker compose up -d --wait mailpit` and read the [inbox](http://127.0.0.1:8025). |
+| `MAIL_PROVIDER=private` | Send through the private SMTP mailbox configured below.                                                                   |
+| `MAIL_PROVIDER=gmail`   | Send through the Google account configured below.                                                                         |
+
+### Private SMTP
+
+Use the outgoing mail settings supplied by your mail host. Replace the example
+host and username with your own. Enter the mailbox password between the quotes.
+
+```dotenv
+MAIL_PROVIDER=private
+PRIVATE_SMTP_HOST=mail.example.com
+PRIVATE_SMTP_PORT=587
+PRIVATE_SMTP_USER=library@example.com
+PRIVATE_SMTP_PASS=""
+PRIVATE_MAIL_FROM=
+```
+
+- Use a hostname without `https://`. Confirm the port with your provider.
+  Port `587` requires STARTTLS. Port `465` starts TLS immediately.
+- Leave `PRIVATE_MAIL_FROM` blank to send from the login email. If the login
+  is a username, enter an email address your server allows as the sender.
+- Use the SMTP mailbox credentials. Never put VPS administrator credentials
+  or an SSH password in these fields.
+
+### Gmail
+
+1. Enable [Google 2-Step Verification](https://myaccount.google.com/signinoptions/two-step-verification).
+2. Create an [app password](https://myaccount.google.com/apppasswords) for
+   the library. Some accounts restrict this option. See
+   [Google's app password guidance](https://support.google.com/accounts/answer/185833?hl=en).
+3. Enter your full address and the 16-character app password below.
+   Spaces between groups are removed automatically. Keep your normal Google
+   password out of the file.
+
+```dotenv
+MAIL_PROVIDER=gmail
+GMAIL_USER=your-address@gmail.com
+GMAIL_APP_PASSWORD=""
+```
+
+The Gmail profile uses `smtp.gmail.com` on port `465` with TLS and sends from
+`GMAIL_USER`. Changing your Google password revokes existing app passwords.
+
+### Verify and switch safely
+
+1. Stop the existing email worker with `Ctrl+C`. Check any pending demo
+   orders before enabling a real mailbox. **Pending jobs and retries use the
+   provider active when the worker picks them up.**
+2. Save the selected profile in `.env` and run `npm run mail:verify` from
+   the project root. This checks the connection and any configured login
+   without sending a message or processing the queue. It cannot confirm
+   sender permission or inbox delivery. See [Nodemailer verification](https://nodemailer.com/smtp).
+3. After verification succeeds, restart `npm run dev:worker`. Restart
+   `npm run dev` as well to reload the API settings. To return to local
+   testing, set `MAIL_PROVIDER=mailpit` and restart the processes.
+
+Existing installations can omit `MAIL_PROVIDER` or use `MAIL_PROVIDER=smtp`
+to keep the original `SMTP_*` and `MAIL_FROM` settings, including custom ports.
+Authenticated connections require TLS. Production rejects the Mailpit profile
+and requires authenticated SMTP. Supply production settings through the
+process environment.
+
 ## Stop and reopen the app
 
 Press `Ctrl+C` in each app terminal. Stop the Docker services and keep your
@@ -146,8 +219,9 @@ confirmations. Run `npm ci` again when `package-lock.json` changes.
   exact browser address. Restart the app after changing `.env`.
 - **The catalog is empty.** Run both seed commands from step 5 while the API
   is running, then refresh the page.
-- **The rental is saved but no email appears.** Check the worker terminal and
-  open the Mailpit inbox. Restart the worker after changing SMTP settings.
+- **The rental is saved but no email appears.** Check the worker terminal,
+  verify the [selected provider](#verify-and-switch-safely) and check the
+  recipient inbox or Mailpit. The order is already saved.
 
 ### Use an existing MongoDB service
 
@@ -168,8 +242,8 @@ npm run db:migrate
 npm run db:status
 ```
 
-If you already use a local SMTP service, set `SMTP_HOST` and `SMTP_PORT` for
-that service before starting the worker.
+For another local SMTP service, use `MAIL_PROVIDER=smtp` and set `SMTP_HOST`
+and `SMTP_PORT` before starting the worker.
 
 ## Developer reference
 
@@ -189,17 +263,20 @@ migration. Successful migrations are recorded in `schemaMigrations`.
 
 ### Local settings
 
-| Setting                                                                        | What it controls                                                                                                       |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `MONGODB_URI`                                                                  | The MongoDB connection and database name.                                                                              |
-| `API_HOST`, `PORT`, `APP_ORIGIN`                                               | The API address and port, and the exact website origin allowed to send writes. The default API port is `4000`.         |
-| `JWT_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_TTL_SECONDS`                  | Session signing, validation, and expiration.                                                                           |
-| `BCRYPT_ROUNDS`                                                                | Password hashing cost. Default `12`.                                                                                   |
-| `RENTAL_DAYS`, `RENTAL_FEE_MINOR`, `CURRENCY`                                  | Rental duration, fee per copy in minor currency units, and currency. The defaults are 14 days and LKR 100.00 per copy. |
-| `MAX_COVER_BYTES`                                                              | Maximum cover upload size. Default 5 MiB.                                                                              |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Outgoing mail settings. Mailpit receives SMTP on port `1025` and serves its inbox on port `8025`.                      |
-| `EMAIL_POLL_MS`                                                                | How often the worker checks for email jobs. Default 2 seconds.                                                         |
-| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`                                      | Credentials used only by the local demo seed scripts.                                                                  |
+| Setting                                                                                                 | What it controls                                                                                                       |
+| ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `MONGODB_URI`                                                                                           | The MongoDB connection and database name.                                                                              |
+| `API_HOST`, `PORT`, `APP_ORIGIN`                                                                        | The API address and port, and the exact website origin allowed to send writes. The default API port is `4000`.         |
+| `JWT_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_TTL_SECONDS`                                           | Session signing, validation, and expiration.                                                                           |
+| `BCRYPT_ROUNDS`                                                                                         | Password hashing cost. Default `12`.                                                                                   |
+| `RENTAL_DAYS`, `RENTAL_FEE_MINOR`, `CURRENCY`                                                           | Rental duration, fee per copy in minor currency units, and currency. The defaults are 14 days and LKR 100.00 per copy. |
+| `MAX_COVER_BYTES`                                                                                       | Maximum cover upload size. Default 5 MiB.                                                                              |
+| `MAIL_PROVIDER`                                                                                         | Selects the [mail profile](#choose-an-email-provider). The starter file selects `mailpit`.                             |
+| `PRIVATE_SMTP_HOST`, `PRIVATE_SMTP_PORT`, `PRIVATE_SMTP_USER`, `PRIVATE_SMTP_PASS`, `PRIVATE_MAIL_FROM` | Private mailbox connection, login and optional sender override.                                                        |
+| `GMAIL_USER`, `GMAIL_APP_PASSWORD`                                                                      | Google mailbox and app password.                                                                                       |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`                          | Custom or legacy SMTP profile only.                                                                                    |
+| `EMAIL_POLL_MS`                                                                                         | How often the worker checks for email jobs. Default 2 seconds.                                                         |
+| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`                                                               | Credentials used only by the local demo seed scripts.                                                                  |
 
 The API generates a fresh signing secret on startup when `JWT_SECRET` is
 unset. To keep sessions valid across API restarts, generate a secret and
@@ -375,7 +452,8 @@ advisories. Review fixes and rerun the checks after changes.
    a MongoDB URI with a database name, authenticated user and TLS, and
    authenticated SMTP. Use `tls=true` for standard MongoDB URIs or the TLS
    default for SRV. Certificate and hostname verification must stay enabled.
-   SMTP uses implicit TLS with `SMTP_SECURE=true` and requires STARTTLS otherwise.
+   Choose a [mail provider](#choose-an-email-provider). For custom SMTP,
+   use `SMTP_SECURE=true` for implicit TLS or `false` for required STARTTLS.
 3. Apply migrations with `node apps/server/dist/migrations/cli.js apply`, then
    start the API and worker separately with `npm run start:api` and
    `npm run start:worker`.

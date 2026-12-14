@@ -10,19 +10,25 @@ export type SendConfirmation = (
   order: OrderRecord,
 ) => Promise<void>;
 
-export function createEmailService(settings: Settings) {
-  const transporter = nodemailer.createTransport({
+export function smtpOptions(settings: Settings) {
+  return {
     host: settings.SMTP_HOST,
     port: settings.SMTP_PORT,
     secure: settings.SMTP_SECURE,
-    requireTLS: settings.NODE_ENV === 'production' && !settings.SMTP_SECURE,
+    // Require STARTTLS before login even when testing a real account locally.
+    requireTLS: !settings.SMTP_SECURE && Boolean(settings.SMTP_USER),
+    forceAuth: Boolean(settings.SMTP_USER),
     ...(settings.SMTP_USER && settings.SMTP_PASS
       ? { auth: { user: settings.SMTP_USER, pass: settings.SMTP_PASS } }
       : {}),
     ...EMAIL.smtpTimeouts,
     disableFileAccess: true,
     disableUrlAccess: true,
-  });
+  };
+}
+
+export function createEmailService(settings: Settings) {
+  const transporter = nodemailer.createTransport(smtpOptions(settings));
   const send: SendConfirmation = async (id, recipient, order) => {
     const domain = settings.MAIL_FROM.split('@')[1];
     const result = await transporter.sendMail({
@@ -42,5 +48,9 @@ export function createEmailService(settings: Settings) {
       });
     }
   };
-  return { send, close: () => transporter.close() };
+  return {
+    send,
+    verify: () => transporter.verify(),
+    close: () => transporter.close(),
+  };
 }
