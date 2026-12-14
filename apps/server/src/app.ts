@@ -1,10 +1,14 @@
-import { randomUUID } from 'node:crypto';
+import { auditRequest } from './common/http/audit.js';
 import { API_BASE_PATH, HEALTH_PATH } from '@library/shared';
 import express from 'express';
 import type { Express, RequestHandler } from 'express';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
-import { requireOrigin } from './common/http/protection.js';
+import {
+  checkRequest,
+  requestLimit,
+  requireOrigin,
+} from './common/http/protection.js';
 import { API_ROUTES, HTTP, loadSettings } from './config/settings.js';
 import type { Settings } from './config/settings.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
@@ -20,13 +24,28 @@ export function createApp(
 ): Express {
   const app = express();
 
-  app.use((_request, response, next) => {
-    const requestId = randomUUID();
-    response.locals.requestId = requestId;
-    response.setHeader(HTTP.headers.requestId, requestId);
-    next();
-  });
-  app.use(helmet());
+  app.disable('x-powered-by');
+  app.set('query parser', 'simple');
+  app.use(auditRequest);
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'none'"],
+          formAction: ["'none'"],
+        },
+      },
+      frameguard: { action: 'deny' },
+      referrerPolicy: { policy: 'no-referrer' },
+    }),
+  );
+  app.use(
+    requestLimit('global', () => 'all'),
+    requestLimit('ip'),
+  );
 
   const markResource =
     (resource: string): RequestHandler =>
@@ -46,7 +65,12 @@ export function createApp(
     api.use(resource, markResource(resource));
   }
   // Reject untrusted writes before parsing a body or reading session cookies.
-  api.use(origin, express.json({ limit: HTTP.jsonBodyLimit }), cookieParser());
+  api.use(
+    origin,
+    checkRequest,
+    express.json({ limit: HTTP.jsonBodyLimit, inflate: false }),
+    cookieParser(),
+  );
   api.use(createHealthRouter(checkReadiness));
   api.use(API_ROUTES.auth, authRoutes(settings));
   api.use(API_ROUTES.books, bookRoutes(settings));

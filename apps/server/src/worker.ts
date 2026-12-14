@@ -1,3 +1,5 @@
+import { log } from './config/logger.js';
+import { onShutdown } from './common/shutdown.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   connectDatabase,
@@ -14,6 +16,7 @@ import {
   ConfigurationError,
   loadSettings,
   MESSAGES,
+  SERVER,
 } from './config/settings.js';
 import { createEmailService } from './modules/email/email.service.js';
 import { processNextEmail } from './modules/email/email.worker.js';
@@ -25,16 +28,14 @@ async function run() {
   await requireCurrentDatabaseSchema(getConnectedDatabase());
   const mail = createEmailService(settings);
   const stopSignal = new AbortController();
-  const stop = () => stopSignal.abort();
-  process.once('SIGINT', stop);
-  process.once('SIGTERM', stop);
-  console.info(MESSAGES.startup.workerStarted);
+  onShutdown(SERVER.workerShutdownMs, () => stopSignal.abort());
+  log('info', MESSAGES.startup.workerStarted);
   try {
     while (!stopSignal.signal.aborted) {
       try {
         if (await processNextEmail(mail.send)) continue;
       } catch {
-        console.warn(MESSAGES.logs.emailProcessingFailed);
+        log('warn', MESSAGES.logs.emailProcessingFailed);
       }
       await delay(settings.EMAIL_POLL_MS, undefined, {
         signal: stopSignal.signal,
@@ -50,7 +51,8 @@ async function run() {
 try {
   await run();
 } catch (error) {
-  console.error(
+  log(
+    'error',
     error instanceof MigrationError ||
       error instanceof ConfigurationError ||
       error instanceof DatabaseConnectionError

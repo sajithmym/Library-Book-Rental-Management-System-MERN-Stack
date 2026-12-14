@@ -3,7 +3,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
-import { LIMITS } from '@library/shared';
+import {
+  LIMITS,
+  meetsPasswordMinimum,
+  PASSWORD_MESSAGES,
+} from '@library/shared';
 import type { UserDto } from '@library/shared';
 import { z } from 'zod';
 import { api, ApiError } from '../api/http';
@@ -14,7 +18,6 @@ import { Input } from '../components/ui/Input';
 import { ErrorState, Loading } from '../components/ui/Feedback';
 import { keys } from '../config/query-keys';
 import { routes, safeDestination } from '../config/routes';
-import { uiText } from '../config/ui.constants';
 import { useSession } from '../features/auth/session';
 import { mergeGuestCart } from '../features/cart/cart';
 
@@ -25,10 +28,10 @@ const loginSchema = z.object({
     .pipe(z.email('Enter a valid email address.').max(LIMITS.email)),
   password: z
     .string()
-    .min(LIMITS.passwordMin, uiText.fields.passwordMinimum)
+    .min(1, PASSWORD_MESSAGES.required)
     .refine(
       (value) => new TextEncoder().encode(value).length <= LIMITS.passwordBytes,
-      'Use no more than 72 UTF-8 bytes.',
+      PASSWORD_MESSAGES.maximum,
     ),
 });
 const namedSchema = loginSchema.extend({
@@ -58,6 +61,13 @@ export function AuthPage({
   } = useForm<Credentials>({
     resolver: zodResolver(
       namedSchema.superRefine((input, context) => {
+        if (registerAccount && !meetsPasswordMinimum(input.password)) {
+          context.addIssue({
+            code: 'custom',
+            path: ['password'],
+            message: PASSWORD_MESSAGES.minimum,
+          });
+        }
         if (registerAccount && (input.name?.length ?? 0) < 2) {
           context.addIssue({
             code: 'custom',
@@ -175,7 +185,7 @@ export function AuthPage({
               {...register('password')}
               hint={
                 registerAccount && !errors.password
-                  ? uiText.fields.passwordMinimum
+                  ? PASSWORD_MESSAGES.minimum
                   : undefined
               }
               error={errors.password?.message}

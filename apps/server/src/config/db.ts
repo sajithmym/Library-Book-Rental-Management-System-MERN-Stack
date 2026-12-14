@@ -1,3 +1,4 @@
+import { log } from './logger.js';
 import mongoose from 'mongoose';
 import { DATABASE, MESSAGES } from './settings.js';
 
@@ -11,6 +12,10 @@ export class DatabaseConnectionError extends Error {
 export async function connectDatabase(uri: string): Promise<void> {
   try {
     await mongoose.connect(uri, {
+      connectTimeoutMS: DATABASE.serverSelectionTimeoutMs,
+      waitQueueTimeoutMS: DATABASE.serverSelectionTimeoutMs,
+      socketTimeoutMS: DATABASE.socketTimeoutMs,
+      readPreference: 'primary',
       serverSelectionTimeoutMS: DATABASE.serverSelectionTimeoutMs,
     });
     await checkDatabase();
@@ -29,7 +34,7 @@ export async function checkDatabase(): Promise<void> {
     isWritablePrimary?: unknown;
   } = await getConnectedDatabase()
     .admin()
-    .command({ hello: 1 }, { timeoutMS: DATABASE.healthTimeoutMs });
+    .command({ hello: 1, maxTimeMS: DATABASE.healthTimeoutMs });
 
   if (
     topology.msg !== DATABASE.mongosIdentifier &&
@@ -48,7 +53,7 @@ export async function closeDatabaseOnExit(): Promise<void> {
   try {
     await closeDatabase();
   } catch {
-    console.error(MESSAGES.startup.databaseShutdown);
+    log('error', MESSAGES.startup.databaseShutdown);
     process.exitCode = 1;
   }
 }

@@ -35,6 +35,12 @@ test('reports readiness with a server-generated request ID and no-cache headers'
   assert.match(response.headers.get('X-Request-Id') ?? '', /^[0-9a-f-]{36}$/);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
   assert.equal(response.headers.get('X-Powered-By'), null);
+  assert.equal(response.headers.get('X-Frame-Options'), 'DENY');
+  assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.match(
+    response.headers.get('Content-Security-Policy') ?? '',
+    /default-src 'none'/,
+  );
   assert.deepEqual(await response.json(), {
     success: true,
     data: { status: 'ready' },
@@ -185,21 +191,17 @@ test('maps disconnected catalog reads to 503 with safe, correlated logs', async 
   assert.equal(result.error.code, ERROR_CODES.serviceUnavailable);
   assert.equal(result.error.requestId, requestId);
   assert.equal(log.mock.callCount(), 1);
-  assert.deepEqual(log.mock.calls[0]?.arguments, [
-    'API request failed',
-    {
-      requestId,
-      method: 'GET',
-      resource: '/books',
-      route: '/',
-      code: ERROR_CODES.serviceUnavailable,
-      status: 503,
-      mongoCode: undefined,
-    },
-  ]);
+  const [line] = log.mock.calls[0]?.arguments ?? [];
+  const entry = JSON.parse(String(line));
+  assert.equal(entry.requestId, requestId);
+  assert.equal(entry.code, ERROR_CODES.serviceUnavailable);
+  assert.equal(entry.status, 503);
+  assert.equal(entry.resource, '/books');
+  assert.equal(entry.route, '/');
+  assert.doesNotMatch(String(line), /private-search-value/);
 });
 
-test('credential rate limits return a retry interval', async (context) => {
+test('credential IP limits ignore untrusted forwarded addresses and return a retry interval', async (context) => {
   const origin = await startApi(context, ready);
   const credentials = `${origin}${API_BASE_PATH}/auth/login`;
   for (
@@ -212,6 +214,7 @@ test('credential rate limits return a retry interval', async (context) => {
       headers: {
         'Content-Type': 'application/json',
         Origin: DEFAULTS.browserOrigin,
+        'X-Forwarded-For': '192.0.2.' + (attempt + 1),
       },
       body: '{}',
     });
@@ -223,5 +226,108 @@ test('credential rate limits return a retry interval', async (context) => {
       limited ? ERROR_CODES.rateLimited : ERROR_CODES.validation,
     );
     if (limited) assert.ok(Number(response.headers.get('Retry-After')) > 0);
+  }
+});
+
+test('rejects unsafe JSON keys, excessive nesting, mass assignment and unexpected queries', async (context) => {
+  const origin = await startApi(context, ready);
+  const base = origin + API_BASE_PATH;
+  const fields = {
+    name: 'Reader',
+    email: 'private@example.test',
+    password: 'unique phrase for a test',
+  };
+  for (const extra of [
+    { role: 'ADMIN' },
+    { email: { $ne: null } },
+    { 'user.id': 1 },
+    { ['__proto__']: { marker: true } },
+    { nested: { constructor: { prototype: {} } } },
+    { nested: JSON.parse('['.repeat(20) + ']'.repeat(20)) },
+  ]) {
+    const response = await fetch(base + '/auth/register', {
+      method: 'POST',
+      headers: {
+        Origin: DEFAULTS.browserOrigin,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ...fields, ...extra }),
+    });
+    assert.equal(response.status, 400);
+    assert.doesNotMatch(
+      await response.text(),
+      /private@|ADMIN|marker|prototype|unique phrase/,
+    );
+  }
+  for (const path of [
+    '/health?extra=1',
+    '/books?limit=51',
+    '/books?page=10000&limit=50',
+    '/books?q=%00',
+    '/books?limit=1.2',
+    '/books?constructor=x',
+  ]) {
+    assert.equal((await fetch(base + path)).status, 400, path);
+  }
+});
+
+test('audit events correlate normalized accounts, exclude secrets and enforce account limits independently of IP quota', async (context) => {
+  const capture = context.mock.method(console, 'warn', () => {});
+  const origin = await startApi(context, ready);
+  const url = origin + API_BASE_PATH + '/auth/login';
+  const attempt = (email: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: {
+        Origin: DEFAULTS.browserOrigin,
+        'Content-Type': 'application/json',
+        Cookie: 'library_session=private-cookie',
+        Authorization: 'private-header',
+      },
+      body: JSON.stringify({
+        email,
+        password: 'private-password',
+        role: 'ADMIN',
+      }),
+    });
+  const email = 'private-email@example.test';
+  const { limit } = SERVER.rateLimits.account;
+  for (let i = 0; i < limit; i++)
+    assert.equal((await attempt(email)).status, 400);
+  const denied = await attempt(' ' + email.toUpperCase() + ' ');
+  assert.equal(denied.status, 429);
+  assert.ok(Number(denied.headers.get('Retry-After')) > 0);
+  assert.equal((await attempt('another@example.test')).status, 400);
+  const events = capture.mock.calls.map((call) => String(call.arguments[0]));
+  assert.doesNotMatch(
+    events.join(''),
+    /private-|@example|ADMIN|library_session/i,
+  );
+  const limited = JSON.parse(events[limit] ?? '');
+  assert.equal(limited.requestId, denied.headers.get('X-Request-Id'));
+  assert.equal(limited.code, ERROR_CODES.rateLimited);
+  assert.ok(limited.account);
+  assert.equal(limited.account, JSON.parse(events[0] ?? '').account);
+  assert.notEqual(limited.account, JSON.parse(events.at(-1) ?? '').account);
+});
+
+test('rejects cross-site fetch metadata, compressed JSON, unsupported types and logout payloads', async (context) => {
+  const origin = await startApi(context, ready);
+  for (const [headers, status] of [
+    [{ 'Sec-Fetch-Site': 'cross-site' }, 403],
+    [{ 'Content-Encoding': 'gzip' }, 415],
+    [{ 'Content-Type': 'text/plain' }, 415],
+    [{}, 400],
+  ] as const) {
+    const result = await fetch(origin + API_BASE_PATH + '/auth/logout', {
+      method: 'POST',
+      headers: {
+        Origin: DEFAULTS.browserOrigin,
+        'Content-Type': 'application/json',
+        ...headers,
+      },
+      body: '{}',
+    });
+    assert.equal(result.status, status);
   }
 });

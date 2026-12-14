@@ -75,7 +75,7 @@ export const EMAIL_STATUS = {
 export const LIMITS = {
   name: 80,
   email: 254,
-  passwordMin: 8,
+  passwordMin: 15,
   passwordBytes: 72,
   title: 160,
   author: 120,
@@ -86,10 +86,21 @@ export const LIMITS = {
   search: 100,
   page: 10000,
   pageSize: 50,
+  maxOffset: 100_000,
   coverBytes: 5 * 1024 * 1024,
   coverPixelsPerSide: 4096,
   defaultPageSize: 10,
 } as const;
+
+export const PASSWORD_MESSAGES = {
+  minimum: 'Use at least ' + LIMITS.passwordMin + ' characters.',
+  maximum: 'Use no more than ' + LIMITS.passwordBytes + ' UTF-8 bytes.',
+  required: 'Enter your password.',
+} as const;
+
+export function meetsPasswordMinimum(password: string): boolean {
+  return Array.from(password).length >= LIMITS.passwordMin;
+}
 
 export type Category = (typeof CATEGORIES)[number];
 export type BookFormat = (typeof FORMATS)[number];

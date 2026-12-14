@@ -1,3 +1,4 @@
+import { noQuery } from '../../common/http/protection.js';
 import { ERROR_CODES, HEALTH_PATH } from '@library/shared';
 import type { HealthDto } from '@library/shared';
 import { Router } from 'express';
@@ -10,7 +11,7 @@ export function createHealthRouter(
 ): Router {
   const router = Router();
 
-  router.get(HEALTH_PATH, async (_request, response) => {
+  router.get(HEALTH_PATH, noQuery, async (_request, response) => {
     response.setHeader(HTTP.headers.cacheControl, HTTP.cache.noStore);
 
     try {

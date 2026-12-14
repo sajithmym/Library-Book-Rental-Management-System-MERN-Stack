@@ -81,7 +81,9 @@ and look for `"status": "ready"`.
 ### 5. Add demo books and try a rental
 
 The catalog starts empty. To add 20 demo books, edit the two lines in `.env`
-and replace the password placeholder with a password of at least eight characters.
+and replace the password placeholder with a unique passphrase of at least
+**15 characters**. The server rejects common passwords and values over
+72 UTF-8 bytes. Several unrelated words work well.
 
 ```dotenv
 SEED_ADMIN_EMAIL=librarian@example.test
@@ -235,7 +237,7 @@ with a `Retry-After` header.
 | POST `/auth/register`                | Anyone    | Name, email, password                                                                    |
 | POST `/auth/login`                   | Anyone    | Email, password                                                                          |
 | GET `/auth/me`                       | Signed in | Current account                                                                          |
-| POST `/auth/logout`                  | Anyone    | Clears the session cookie                                                                |
+| POST `/auth/logout`                  | Anyone    | Revokes this session and clears its cookie                                               |
 | GET `/books`                         | Anyone    | Search `q`, filters `category`, `format`, `availability`, and pagination `page`, `limit` |
 | GET `/books/:bookId`                 | Anyone    | Book details                                                                             |
 | GET `/books/:bookId/cover`           | Anyone    | Cover image                                                                              |
@@ -327,6 +329,7 @@ rm "$jar"
 npm run format:check
 npm run lint
 npm run typecheck
+npm run audit:dependencies
 npm test
 ```
 
@@ -350,12 +353,20 @@ Replace the example URI with your test replica set if it uses a different
 address. The integration suite covers migrations, authentication, uploads,
 cart conflicts, checkout rollback and retries, and email jobs.
 
+With `TEST_MONGODB_URI` exported in your terminal, run `npm run check:security`
+to scan the lockfile and run both the default and integration suites. The
+scan needs access to the npm registry. It fails on moderate or higher known
+advisories. Review fixes and rerun the checks after changes.
+
 ### Production setup
 
 1. Build by running `NODE_ENV=production npm run build` in Bash.
 2. Set the server's production environment variables, including
    `NODE_ENV=production`, an HTTPS `APP_ORIGIN`, a generated `JWT_SECRET`,
-   a protected MongoDB connection, and authenticated TLS SMTP settings.
+   a MongoDB URI with a database name, authenticated user and TLS, and
+   authenticated SMTP. Use `tls=true` for standard MongoDB URIs or the TLS
+   default for SRV. Certificate and hostname verification must stay enabled.
+   SMTP uses implicit TLS with `SMTP_SECURE=true` and requires STARTTLS otherwise.
 3. Apply migrations with `node apps/server/dist/migrations/cli.js apply`, then
    start the API and worker separately with `npm run start:api` and
    `npm run start:worker`.
@@ -363,8 +374,74 @@ cart conflicts, checkout rollback and retries, and email jobs.
    `index.html` so direct links work, and forward `/api/v1` to the API
    under the same public origin.
 
-The API rate limiter is per process. Coordinate rate limiting across instances
-if you run multiple API processes behind one public endpoint.
+### Application security
+
+**Upgrading an existing installation**
+
+Run `npm ci` and restart the API. Users must log in again once after this
+upgrade. No new database migration or environment variable is needed.
+Existing passwords still work. New registrations and new demo administrator
+credentials must meet the 15-character rule. The offline password check uses
+the zxcvbn-ts common dictionary and predictable variants. Login performs
+a bcrypt comparison for both unknown accounts and incorrect passwords.
+Registration still reports duplicate emails for account recovery guidance,
+which can reveal whether an email is registered.
+
+**Sessions and request checks**
+
+- Each login issues a unique HS256 JWT. The API checks its signature, issuer,
+  audience, timestamps and identifiers, then loads the current user and role.
+  MongoDB stores up to five token fingerprints on each user. The sixth login
+  replaces the oldest fingerprint. Logout removes only the current one.
+  Expired tokens fail verification even if their fingerprint remains.
+- Cookies are HttpOnly and SameSite=Lax, with Secure in production. Set a
+  random `JWT_SECRET` of at least 32 bytes. Rotate it on every API instance
+  together to invalidate all existing sessions. Never put it in client settings.
+- Writes need an exact matching Origin. When present, `Sec-Fetch-Site` must
+  be `same-origin`. The API rejects compressed JSON, unexpected fields,
+  unsafe nested keys, invalid IDs and out-of-range values. Search is literal.
+  JSON bodies are limited to 32 KiB, queries to 2 KiB, pages to 10,000,
+  results to 50 per page and offsets to 100,000.
+- The production client embeds a same-origin content security policy.
+  The API applies its own restrictive headers. User text is rendered as text
+  in React and escaped in HTML receipts.
+- Only librarians can upload covers. The API accepts single JPEG, PNG or
+  WebP images up to 4096 pixels per side and 5 MiB. It checks the signature,
+  declared type and decoded content before storage. Generic binary uploads
+  still require an allowed signature and successful decode.
+
+**Rate limits**
+
+| Scope                           | Default limit                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------------ |
+| All HTTP requests               | 6,000 per minute per process and 600 per minute per client IP                  |
+| Login and registration combined | 120 per minute per process, 20 per IP and 8 per normalized email in 15 minutes |
+| Catalog listing                 | 180 per IP per minute                                                          |
+| Cart and orders                 | 90 per user per minute for each resource                                       |
+| Checkout                        | 30 per IP and per user per minute                                              |
+| Cover uploads                   | 40 per IP and per librarian per minute                                         |
+
+Wait for the `Retry-After` interval on HTTP 429. Up to eight credential
+operations and four uploads can run concurrently. Counters are in memory,
+reset on restart and apply independently to each API process. The API uses
+the connecting IP and ignores forwarded addresses. Clients behind a proxy
+share its IP quota. Review these defaults in
+[settings.ts](apps/server/src/config/settings.ts) before deployment.
+
+**Operations and audit logs**
+
+The API and worker write JSON events to standard output and errors to
+standard error. Match the request ID to the response header. Security events
+record writes and denials with route templates, outcomes and status codes.
+Process-local keyed hashes correlate accounts and IPs until restart. The
+logger excludes request bodies, query strings, raw headers, cookies, email
+addresses and exception text. Configure log retention outside the app.
+
+The HTTP server allows 10 seconds for headers, 30 seconds for receiving a
+request and 15 seconds of socket inactivity. MongoDB operations also have
+connection and socket limits. SIGINT and SIGTERM stop new work and allow
+in-flight requests or email delivery to finish. Shutdown deadlines are
+35 seconds for the API and 60 seconds for the worker.
 
 ### Project layout
 
@@ -392,9 +469,10 @@ Mongoose 9.13.4, MongoDB driver 7.9.1, Multer 2.5.0, and Nodemailer 10.6.7.
 - The email worker retries temporary failures and stops on permanent recipient
   rejection or at its attempt limit. Sent status means the SMTP server accepted
   the email. An interrupted status update can still cause a duplicate email.
-- Logout clears the browser session cookie. An existing session token is valid
-  until its configured expiration.
-- `npm run audit:covers` previews stale GridFS files and incomplete chunks over
-  24 hours old. Adding `-- --delete` enables cleanup after a reference check.
+- Run `npm run audit:covers` to preview unreferenced GridFS covers and
+  incomplete uploads older than 24 hours. Review the count, then use
+  `npm run audit:covers -- --delete` to remove candidates. Cleanup rechecks
+  book references, skips recent chunks and leaves uncertain writes for
+  a later audit. The audit runs only when invoked.
 
 </details>

@@ -26,6 +26,17 @@ export const HTTP = {
   failure: 500,
   readOnlyMethods: ['GET', 'HEAD', 'OPTIONS'],
   jsonBodyLimit: '32kb',
+  maxDepth: 8,
+  maxIssues: 10,
+  retryAfterSeconds: 1,
+  maxQueryBytes: 2048,
+  timeouts: {
+    headersTimeout: 10_000,
+    requestTimeout: 30_000,
+    keepAliveTimeout: 5000,
+    connectionsCheckingInterval: 1000,
+  },
+  socketIdleMs: 15_000,
   rateLimitHeaders: 'draft-8',
   prematureStreamClose: 'ERR_STREAM_PREMATURE_CLOSE',
 } as const;
@@ -51,8 +62,11 @@ export const API_ROUTES = {
 export const DATABASE = {
   serverSelectionTimeoutMs: 3000,
   healthTimeoutMs: 2000,
+  socketTimeoutMs: 6000,
+  transactionMs: 6000,
   queryTimeoutMs: 2000,
   duplicateKeyCode: 11000,
+  documentValidationCode: 121,
   mongosIdentifier: 'isdbgrid',
   migrationCommands: { apply: 'apply', status: 'status' },
   transactionLabels: {
@@ -75,9 +89,16 @@ export const DATABASE = {
 
 export const SERVER = {
   loopbackHost: '127.0.0.1',
-  shutdownTimeoutMs: 8000,
+  shutdownTimeoutMs: 35_000,
+  workerShutdownMs: 60_000,
   hashAlgorithm: 'sha256',
   rateLimits: {
+    global: { limit: 6000, windowMs: MILLISECONDS.minute },
+    ip: { limit: 600, windowMs: MILLISECONDS.minute },
+    authGlobal: { limit: 120, windowMs: MILLISECONDS.minute },
+    account: { limit: 8, windowMs: 15 * MILLISECONDS.minute },
+    cart: { limit: 90, windowMs: MILLISECONDS.minute },
+    orders: { limit: 90, windowMs: MILLISECONDS.minute },
     credentials: { limit: 20, windowMs: 15 * MILLISECONDS.minute },
     catalog: { limit: 180, windowMs: MILLISECONDS.minute },
     checkout: { limit: 30, windowMs: MILLISECONDS.minute },
@@ -89,6 +110,24 @@ export const AUTH = {
   cookie: 'library_session',
   cookieOptions: { httpOnly: true, sameSite: 'lax', path: '/' },
   algorithm: 'HS256',
+  maxSessions: 5,
+  maxClaimLength: 128,
+  maxConcurrentHashes: 8,
+  blockedPasswords: [
+    'library',
+    'libraryrental',
+    'librarypassword',
+    'changeme',
+    'replacewithyourownpassword',
+    'correcthorsebatterystaple',
+  ],
+  sequences: [
+    '1234567890',
+    '0123456789',
+    'qwertyuiop',
+    'abcdefghijklmnopqrstuvwxyz',
+  ],
+  minimumSecretSymbols: 12,
   minimumNameCharacters: 2,
   secretBytes: 32,
   localSecretBytes: 48,
@@ -102,7 +141,16 @@ export const COVER = {
   bucket: 'bookCovers',
   purpose: 'book-cover',
   fields: { book: 'book', file: 'cover' },
-  limits: { files: 1, fields: 1, parts: 3, fieldSize: 16 * 1024 },
+  limits: {
+    files: 1,
+    fields: 1,
+    parts: 2,
+    fieldSize: 16 * 1024,
+    fieldNameSize: 32,
+    fieldNestingDepth: 0,
+  },
+  multipartOverhead: 64 * 1024,
+  decodeSeconds: 5,
   malformedMultipart: [
     'Malformed content type',
     'Multipart: Boundary not found',
@@ -111,7 +159,6 @@ export const COVER = {
     'Unexpected end of file',
   ],
   maxConcurrentUploads: 4,
-  retryAfterSeconds: 1,
   orphanAgeMs: MILLISECONDS.day,
   auditDeleteFlag: '--delete',
   seedKeyMaxLength: 60,
@@ -173,6 +220,10 @@ export const DEFAULTS = {
 export const MESSAGES = {
   logs: {
     apiRequestFailed: 'API request failed',
+    audit: 'Security audit',
+    request: 'API request',
+    shutdown: 'Shutdown requested',
+    shutdownTimeout: 'Shutdown deadline exceeded',
     coverStreamFailed: 'Cover download failed',
     coverCleanupFailed: 'Cover cleanup requires review',
     emailProcessingFailed:
@@ -194,10 +245,14 @@ export const MESSAGES = {
     bookJson: 'Provide valid book JSON.',
     bookFormats: 'Each format may only appear once.',
     cartDuplicates: 'A book and format can appear only once.',
-    passwordBytes:
-      'Use a password of no more than ' +
-      LIMITS.passwordBytes +
-      ' UTF-8 bytes.',
+    commonPassword: 'This password is too common. Choose a unique passphrase.',
+    pagination: 'Choose an earlier page or a smaller page size.',
+    invalidText: 'Remove control characters and try again.',
+    invalidField: 'Check this value and try again.',
+    dimensions:
+      'Use a single image up to ' +
+      LIMITS.coverPixelsPerSide +
+      ' pixels per side.',
     unavailableBook: 'Unavailable book',
     cartQuantity: 'A cart line allows up to ' + LIMITS.quantity + ' copies.',
     cartSize: 'The cart is limited to ' + LIMITS.cartLines + ' lines.',
@@ -218,7 +273,6 @@ export const MESSAGES = {
     apiBind:
       'The API could not listen. Check API_HOST and whether PORT is in use.',
     apiFailed: 'API startup failed.',
-    apiShutdownTimeout: 'API shutdown timed out.',
     apiShutdown: 'The HTTP server could not close cleanly.',
     databaseShutdown: 'MongoDB could not close cleanly.',
     workerFailed: 'Email worker could not start or continue.',
@@ -386,11 +440,17 @@ export const API_ERRORS: Record<
 
 const localSecret = randomBytes(AUTH.localSecretBytes).toString('base64url');
 const integer = (min: number, max: number, fallback: number) =>
-  z.coerce.number().int().min(min).max(max).default(fallback);
+  z
+    .string()
+    .regex(/^[0-9]+$/)
+    .transform(Number)
+    .pipe(z.number().int().min(min).max(max))
+    .default(fallback);
 const bool = z
   .enum(['true', 'false'])
   .default('false')
   .transform((value) => value === 'true');
+export const hostSchema = z.union([z.hostname(), z.ipv4(), z.ipv6()]);
 const schema = z
   .object({
     NODE_ENV: z
@@ -409,8 +469,18 @@ const schema = z
       .string()
       .refine((value) => Buffer.byteLength(value) >= AUTH.secretBytes)
       .optional(),
-    JWT_ISSUER: z.string().min(1).default(AUTH.defaultTokenIssuer),
-    JWT_AUDIENCE: z.string().min(1).default(AUTH.defaultTokenAudience),
+    JWT_ISSUER: z
+      .string()
+      .trim()
+      .min(1)
+      .max(AUTH.maxClaimLength)
+      .default(AUTH.defaultTokenIssuer),
+    JWT_AUDIENCE: z
+      .string()
+      .trim()
+      .min(1)
+      .max(AUTH.maxClaimLength)
+      .default(AUTH.defaultTokenAudience),
     JWT_TTL_SECONDS: integer(
       AUTH.tokenSeconds.min,
       AUTH.tokenSeconds.max,
@@ -437,14 +507,14 @@ const schema = z
       .refine((value) => Intl.supportedValuesOf('currency').includes(value))
       .default(DEFAULTS.currency),
     MAX_COVER_BYTES: integer(1, LIMITS.coverBytes, LIMITS.coverBytes),
-    SMTP_HOST: z.string().min(1).default(SERVER.loopbackHost),
+    SMTP_HOST: hostSchema.default(SERVER.loopbackHost),
     SMTP_PORT: integer(
       DEFAULTS.port.min,
       DEFAULTS.port.max,
       DEFAULTS.smtp.port,
     ),
     SMTP_SECURE: bool,
-    SMTP_USER: z.string().optional(),
+    SMTP_USER: z.string().trim().optional(),
     SMTP_PASS: z.string().optional(),
     MAIL_FROM: z.email().default(DEFAULTS.smtp.from),
     EMAIL_POLL_MS: integer(
@@ -457,7 +527,10 @@ const schema = z
     if (value.NODE_ENV === 'production') {
       if (
         !value.JWT_SECRET ||
-        /^(replace|change|example)/i.test(value.JWT_SECRET)
+        /^(replace|change|example|default|your[-_ ])|\s/i.test(
+          value.JWT_SECRET,
+        ) ||
+        new Set(value.JWT_SECRET).size < AUTH.minimumSecretSymbols
       ) {
         context.addIssue({
           code: 'custom',
@@ -472,7 +545,7 @@ const schema = z
           message: 'Production requires HTTPS.',
         });
       }
-      if (!value.SMTP_USER || !value.SMTP_PASS) {
+      if (!value.SMTP_USER || !value.SMTP_PASS?.trim()) {
         context.addIssue({
           code: 'custom',
           path: ['SMTP_USER'],

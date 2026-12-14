@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
+import bcrypt from 'bcrypt';
+import { auditCovers } from '../../src/modules/books/cover.audit.js';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -13,7 +16,7 @@ import type {
   SuccessResponse,
   UserDto,
 } from '@library/shared';
-import { EMAIL_STATUS, ERROR_CODES } from '@library/shared';
+import { EMAIL_STATUS, ERROR_CODES, LIMITS } from '@library/shared';
 import jwt from 'jsonwebtoken';
 import { ObjectId } from 'mongodb';
 import { createApp } from '../../src/app.js';
@@ -25,7 +28,7 @@ import {
 } from '../../src/config/db.js';
 import { models } from '../../src/config/models.js';
 import { applyMigrations } from '../../src/migrations/migrations.js';
-import { AUTH, EMAIL, loadSettings } from '../../src/config/settings.js';
+import { AUTH, COVER, EMAIL, loadSettings } from '../../src/config/settings.js';
 import type { SendConfirmation } from '../../src/modules/email/email.service.js';
 import { processNextEmail } from '../../src/modules/email/email.worker.js';
 import { renderConfirmation } from '../../src/modules/email/email.template.js';
@@ -176,7 +179,7 @@ const add = (cookie: string, bookId: string, version = 0) =>
 const pay = (cookie: string, cartVersion: number, key = randomUUID()) =>
   request('/orders/checkout', { cartVersion }, { cookie, key });
 
-test('authentication normalizes registrations, hashes passwords and checks role, origin and sessions', async () => {
+test('authentication normalizes registrations, hashes passwords and checks role, origin and sessions', async (context) => {
   const reader = await account('auth');
   const stored = await models().users.findOne({
     _id: new ObjectId(reader.user.id),
@@ -191,6 +194,7 @@ test('authentication normalizes registrations, hashes passwords and checks role,
     409,
     ERROR_CODES.emailAlreadyExists,
   );
+  const compare = context.mock.method(bcrypt, 'compare');
   const incorrect = await error(
     await request('/auth/login', {
       email: reader.user.email,
@@ -205,6 +209,13 @@ test('authentication normalizes registrations, hashes passwords and checks role,
     ERROR_CODES.invalidCredentials,
   );
   assert.equal(unknown.message, incorrect.message);
+  // Verify equal bcrypt work directly instead of comparing noisy HTTP timings.
+  assert.equal(compare.mock.callCount(), 2);
+  for (const call of compare.mock.calls) {
+    const hash = call.arguments[1];
+    assert.equal(bcrypt.getRounds(hash), settings.BCRYPT_ROUNDS);
+  }
+  compare.mock.restore();
   await error(
     await request(
       '/auth/login',
@@ -253,6 +264,24 @@ test('authentication normalizes registrations, hashes passwords and checks role,
   });
   assert.match(logout.headers.get('set-cookie') ?? '', /library_session=;/);
   assert.equal((await data<{ loggedOut: boolean }>(logout)).loggedOut, true);
+  await error(
+    await request('/auth/me', undefined, { cookie: reader.cookie }),
+    401,
+    ERROR_CODES.sessionExpired,
+  );
+  const other = login.headers.get('set-cookie')?.split(';', 1)[0];
+  assert.ok(other && other !== reader.cookie);
+  await data(await request('/auth/me', undefined, { cookie: other }));
+  await data(
+    await request('/auth/logout', undefined, {
+      cookie: reader.cookie,
+      method: 'POST',
+    }),
+  );
+  const row = await models().users.findOne({ email: reader.user.email });
+  assert.equal(row?.sessionHashes?.length, 1);
+  assert.match(row?.sessionHashes?.[0] ?? '', /^[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(row).includes(other.split('=')[1] ?? ''));
 });
 
 test('registration handles a duplicate race and sessions reject expired or altered signatures', async () => {
@@ -385,6 +414,24 @@ test('rejected cover uploads explain the problem without storing any files or bo
     413,
     ERROR_CODES.fileTooLarge,
   );
+  const wide = await sharp({
+    create: {
+      width: LIMITS.coverPixelsPerSide + 1,
+      height: 1,
+      channels: 3,
+      background: 'white',
+    },
+  })
+    .webp()
+    .toBuffer();
+  const wrongType = await sharp(cover).resize(16).png().toBuffer();
+  for (const bytes of [wide, wrongType, cover.subarray(0, 32)]) {
+    await error(
+      await upload('Invalid image', 2, adminCookie, bytes),
+      415,
+      ERROR_CODES.unsupportedFile,
+    );
+  }
   assert.equal(await coverFiles.countDocuments(), filesBefore);
   assert.equal(await models().books.countDocuments(), booksBefore);
 });
@@ -773,4 +820,161 @@ test('the worker recovers expired leases, stops exhausted jobs, and escapes rece
   const failed = await emailJobs.findOne(exhaustedJob);
   assert.equal(failed?.status, EMAIL_STATUS.failed);
   assert.equal(failed.lastErrorCode, EMAIL.errors.leaseExhausted);
+});
+
+test('login supports old hashes and rejects invalid JWT claims even when fingerprints exist', async () => {
+  const oldPassword = randomUUID().slice(0, 10);
+  const email = randomUUID() + '@example.test';
+  const { users } = models();
+  const { insertedId } = await users.insertOne({
+    email,
+    name: 'Reader',
+    passwordHash: await bcrypt.hash(oldPassword, settings.BCRYPT_ROUNDS),
+    role: 'USER',
+    createdAt: new Date(),
+  });
+  const login = await request('/auth/login', { email, password: oldPassword });
+  await data(login);
+  const cookie = login.headers.get('set-cookie')?.split(';', 1)[0];
+  assert.ok(cookie);
+  await data(await request('/auth/me', undefined, { cookie }));
+  const options = {
+    algorithm: AUTH.algorithm,
+    subject: insertedId.toHexString(),
+    audience: settings.JWT_AUDIENCE,
+    issuer: settings.JWT_ISSUER,
+    expiresIn: settings.JWT_TTL_SECONDS,
+    jwtid: randomUUID(),
+  };
+  for (const change of [
+    { algorithm: 'HS512' as const },
+    { issuer: 'other' },
+    { audience: 'other' },
+    { expiresIn: -1 },
+    { expiresIn: settings.JWT_TTL_SECONDS + 1 },
+    { jwtid: 'bad-id' },
+  ]) {
+    const token = jwt.sign({}, settings.JWT_SECRET, { ...options, ...change });
+    await users.updateOne(
+      { _id: insertedId },
+      {
+        $push: {
+          sessionHashes: createHash('sha256').update(token).digest('hex'),
+        },
+      },
+    );
+    await error(
+      await request('/auth/me', undefined, {
+        cookie: AUTH.cookie + '=' + token,
+      }),
+      401,
+      ERROR_CODES.sessionExpired,
+    );
+  }
+  await data(await request('/auth/login', { email, password: oldPassword }));
+  assert.equal(
+    (await users.findOne({ _id: insertedId }))?.sessionHashes?.length,
+    AUTH.maxSessions,
+  );
+  await error(
+    await request('/auth/me', undefined, { cookie }),
+    401,
+    ERROR_CODES.sessionExpired,
+  );
+});
+
+test('checkout rejects client fees, IDs and invalid stored lines, then concurrent retries commit once', async () => {
+  const { user, cookie } = await account('fees');
+  const book = await data<BookDto>(await upload('Fee validation', 4), 201);
+  const cart = await data<CartDto>(await add(cookie, book.id));
+  const owner = { userId: new ObjectId(user.id) };
+  const key = randomUUID();
+  for (const extra of [
+    { totalFeeMinor: 0 },
+    { userId: user.id },
+    { dueDate: new Date() },
+  ]) {
+    await error(
+      await request(
+        '/orders/checkout',
+        { cartVersion: cart.version, ...extra },
+        { cookie, key },
+      ),
+      400,
+      ERROR_CODES.validation,
+    );
+  }
+  await models().carts.updateOne(owner, { $set: { 'items.0.quantity': -1 } });
+  await error(
+    await pay(cookie, cart.version, key),
+    500,
+    ERROR_CODES.internalError,
+  );
+  assert.equal(await models().orders.countDocuments(owner), 0);
+  await models().carts.updateOne(owner, { $set: { 'items.0.quantity': 2 } });
+  const responses = await Promise.all([
+    pay(cookie, cart.version, key),
+    pay(cookie, cart.version, key),
+  ]);
+  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 201]);
+  const [one, two] = await Promise.all(
+    responses.map((r) => data<OrderDto>(r, r.status)),
+  );
+  assert.ok(one && two);
+  assert.equal(one.id, two.id);
+  assert.equal(one.totalFeeMinor, settings.RENTAL_FEE_MINOR * 2);
+  assert.equal(
+    (await models().books.findOne({ _id: new ObjectId(book.id) }))?.formats[0]
+      ?.availableCopies,
+    2,
+  );
+  assert.equal(await models().orders.countDocuments(owner), 1);
+  assert.equal(
+    await models().emailJobs.countDocuments({ orderId: new ObjectId(one.id) }),
+    1,
+  );
+});
+
+test('cover audit previews and removes only stale unreferenced files and incomplete chunks', async () => {
+  const db = getConnectedDatabase();
+  const files = db.collection(COVER.bucket + '.files');
+  const chunks = db.collection(COVER.bucket + '.chunks');
+  const oldDate = new Date(Date.now() - 2 * COVER.orphanAgeMs);
+  const oldId = () =>
+    ObjectId.createFromTime(Math.floor(oldDate.getTime() / 1000));
+  const { insertedId } = await files.insertOne({
+    metadata: { purpose: COVER.purpose },
+    uploadDate: oldDate,
+  });
+  const recent = await files.insertOne({
+    metadata: { purpose: COVER.purpose },
+    uploadDate: new Date(),
+  });
+  const referenced = await models().books.findOne({});
+  assert.ok(referenced);
+  await files.updateOne(
+    { _id: referenced.coverFileId },
+    { $set: { uploadDate: oldDate } },
+  );
+  const orphan = oldId();
+  await chunks.insertOne({ _id: oldId(), files_id: orphan, n: 0, data: cover });
+  const active = ObjectId.createFromTime(
+    Math.floor(oldDate.getTime() / 1000) + 1,
+  );
+  await chunks.insertOne({ files_id: active, n: 0, data: cover });
+  assert.deepEqual(await auditCovers(), {
+    candidates: 2,
+    removed: 0,
+    deletionRequested: false,
+  });
+  assert.deepEqual(await auditCovers(true), {
+    candidates: 2,
+    removed: 2,
+    deletionRequested: true,
+  });
+  assert.equal(await files.countDocuments({ _id: insertedId }), 0);
+  assert.equal(await chunks.countDocuments({ files_id: orphan }), 0);
+  assert.equal(await chunks.countDocuments({ files_id: active }), 1);
+  assert.equal(await files.countDocuments({ _id: recent.insertedId }), 1);
+  assert.equal(await files.countDocuments({ _id: referenced.coverFileId }), 1);
 });

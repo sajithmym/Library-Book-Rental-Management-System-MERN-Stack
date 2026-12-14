@@ -1,6 +1,11 @@
 import { API_BASE_PATH, ERROR_CODES } from '@library/shared';
 import type { BookDto } from '@library/shared';
-import type { Filter, WithId, ObjectId } from 'mongodb';
+import {
+  MongoServerError,
+  type Filter,
+  type WithId,
+  type ObjectId,
+} from 'mongodb';
 import type { z } from 'zod';
 import { AppError } from '../../common/http/errors.js';
 import { duplicateKey } from '../../common/http/validate.js';
@@ -8,6 +13,7 @@ import { API_ROUTES, DATABASE } from '../../config/settings.js';
 import { models } from '../../config/models.js';
 import type { BookRecord } from '../../config/models.js';
 import type { bookSchema, bookQuerySchema } from './book.schema.js';
+import type { CoverInput } from './cover.service.js';
 import { deleteUnusedCover, storeCover } from './cover.service.js';
 
 export function coverUrl(bookId: ObjectId) {
@@ -78,24 +84,39 @@ export async function listBooks(query: z.infer<typeof bookQuerySchema>) {
   };
 }
 
+async function cleanupFailedWrite(id: ObjectId, error: unknown) {
+  // Never delete on a lost acknowledgement. A late commit may reference the file.
+  if (
+    error instanceof AppError ||
+    duplicateKey(error) ||
+    (error instanceof MongoServerError &&
+      error.code === DATABASE.documentValidationCode)
+  )
+    await deleteUnusedCover(id);
+}
+
 export async function createBook(
   input: z.infer<typeof bookSchema>,
-  bytes: Buffer,
+  cover: CoverInput,
 ) {
   const { books } = models();
-  const { seedKey, ...metadata } = input;
+  const { seedKey, title, author, category, description } = input;
   if (seedKey && (await books.findOne({ seedKey }, { projection: { _id: 1 } })))
     throw new AppError(ERROR_CODES.bookAlreadyExists);
   const now = new Date();
-  const coverFileId = await storeCover(bytes);
+  const coverFileId = await storeCover(cover);
   const record: BookRecord = {
-    ...metadata,
+    title,
+    author,
+    category,
+    description,
     ...(seedKey ? { seedKey } : {}),
     coverFileId,
     createdAt: now,
     updatedAt: now,
     formats: input.formats.map((variant) => ({
-      ...variant,
+      format: variant.format,
+      totalCopies: variant.totalCopies,
       availableCopies: variant.totalCopies,
     })),
   };
@@ -103,15 +124,15 @@ export async function createBook(
     const { insertedId } = await books.insertOne(record);
     return bookDto({ ...record, _id: insertedId });
   } catch (error) {
-    await deleteUnusedCover(coverFileId);
+    await cleanupFailedWrite(coverFileId, error);
     if (duplicateKey(error)) throw new AppError(ERROR_CODES.bookAlreadyExists);
     throw error;
   }
 }
 
-export async function replaceCover(id: ObjectId, bytes: Buffer) {
+export async function replaceCover(id: ObjectId, cover: CoverInput) {
   const previous = await getBook(id);
-  const coverFileId = await storeCover(bytes);
+  const coverFileId = await storeCover(cover);
   try {
     const changed = await models().books.findOneAndUpdate(
       { _id: id, coverFileId: previous.coverFileId },
@@ -122,7 +143,7 @@ export async function replaceCover(id: ObjectId, bytes: Buffer) {
     await deleteUnusedCover(previous.coverFileId);
     return bookDto(changed);
   } catch (error) {
-    await deleteUnusedCover(coverFileId);
+    await cleanupFailedWrite(coverFileId, error);
     throw error;
   }
 }

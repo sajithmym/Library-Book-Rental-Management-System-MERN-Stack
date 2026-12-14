@@ -10,7 +10,27 @@ export default defineConfig(({ mode }) => {
   const { PORT } = loadEnv(mode, workspaceRoot, 'PORT');
 
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      {
+        name: 'library-content-security-policy',
+        apply: 'build',
+        transformIndexHtml() {
+          return [
+            {
+              tag: 'meta',
+              attrs: {
+                'http-equiv': 'Content-Security-Policy',
+                content:
+                  "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-src 'none'",
+              },
+              injectTo: 'head-prepend',
+            },
+          ];
+        },
+      },
+    ],
     optimizeDeps: { exclude: ['@library/shared'] },
     server: {
       host: '127.0.0.1',

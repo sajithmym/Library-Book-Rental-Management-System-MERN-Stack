@@ -1,3 +1,4 @@
+import { uiText } from '../config/ui.constants';
 import { API_BASE_PATH, ERROR_CODES } from '@library/shared';
 import type {
   ErrorCode,
@@ -7,12 +8,14 @@ import type {
 } from '@library/shared';
 import { z } from 'zod';
 
+const requestTimeoutMs = 8000;
+const { errors } = uiText;
 const publicError = z.object({
   success: z.literal(false),
   error: z.object({
     code: z.enum(ERROR_CODES),
     message: z.string(),
-    requestId: z.string().optional(),
+    requestId: z.uuid().optional(),
     details: z
       .array(z.object({ field: z.string(), message: z.string() }))
       .optional(),
@@ -42,7 +45,7 @@ interface RequestOptions {
 }
 
 async function http<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const timeout = AbortSignal.timeout(8000);
+  const timeout = AbortSignal.timeout(requestTimeoutMs);
   const headers = new Headers({ Accept: 'application/json' });
   const body = options.body ? JSON.stringify(options.body) : undefined;
   if (body) headers.set('Content-Type', 'application/json');
@@ -54,17 +57,32 @@ async function http<T>(path: string, options: RequestOptions = {}): Promise<T> {
       method: options.method ?? 'GET',
       headers,
       credentials: 'same-origin',
+      redirect: 'error',
       ...(body ? { body } : {}),
       signal: options.signal
         ? AbortSignal.any([options.signal, timeout])
         : timeout,
     });
-    const requestId = response.headers.get('X-Request-Id') ?? undefined;
+    const requestId = z
+      .uuid()
+      .safeParse(response.headers.get('X-Request-Id')).data;
     const payload: unknown = await response.json().catch((error: unknown) => {
       if (options.signal?.aborted || timeout.aborted) throw error;
       return null;
     });
     if (!response.ok) {
+      if (response.status >= 500) {
+        const unavailable = response.status === 503;
+        throw new ApiError(
+          response.status,
+          unavailable
+            ? ERROR_CODES.serviceUnavailable
+            : ERROR_CODES.internalError,
+          unavailable ? errors.unavailable : errors.service,
+          [],
+          requestId,
+        );
+      }
       const parsed = publicError.safeParse(payload);
       if (parsed.success) {
         const {
@@ -73,10 +91,15 @@ async function http<T>(path: string, options: RequestOptions = {}): Promise<T> {
           details,
           requestId: envelopeId,
         } = parsed.data.error;
+        const wait = Number(response.headers.get('Retry-After'));
         throw new ApiError(
           response.status,
           code,
-          message,
+          code === ERROR_CODES.rateLimited &&
+            Number.isSafeInteger(wait) &&
+            wait > 0
+            ? errors.rateLimited(wait)
+            : message,
           details,
           envelopeId ?? requestId,
         );
@@ -84,7 +107,7 @@ async function http<T>(path: string, options: RequestOptions = {}): Promise<T> {
       throw new ApiError(
         response.status,
         'INVALID_RESPONSE',
-        'The library service could not complete this request.',
+        errors.service,
         [],
         requestId,
       );
@@ -99,7 +122,7 @@ async function http<T>(path: string, options: RequestOptions = {}): Promise<T> {
       throw new ApiError(
         response.status,
         'INVALID_RESPONSE',
-        'The library returned an unexpected response.',
+        errors.unexpected,
         [],
         requestId,
       );
@@ -107,17 +130,8 @@ async function http<T>(path: string, options: RequestOptions = {}): Promise<T> {
     return payload as T;
   } catch (error) {
     if (error instanceof ApiError || options.signal?.aborted) throw error;
-    if (timeout.aborted)
-      throw new ApiError(
-        0,
-        'TIMEOUT',
-        'The request timed out. Please try again.',
-      );
-    throw new ApiError(
-      0,
-      'NETWORK_ERROR',
-      'The library service could not be reached. Please try again.',
-    );
+    if (timeout.aborted) throw new ApiError(0, 'TIMEOUT', errors.timedOut);
+    throw new ApiError(0, 'NETWORK_ERROR', errors.offline);
   }
 }
 

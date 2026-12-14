@@ -1,13 +1,24 @@
-import { LIMITS } from '@library/shared';
 import type { HealthState } from '../api/health';
 
 export const uiText = {
   navigationLabel: 'Main navigation',
   skipToContent: 'Skip to content',
+  errors: {
+    service:
+      'The library service could not complete this request. Please try again.',
+    unavailable:
+      'The library is temporarily unavailable. Please try again shortly.',
+    unexpected: 'The library returned an unexpected response.',
+    timedOut: 'The request timed out. Please try again.',
+    offline: 'The library service could not be reached. Please try again.',
+    rateLimited: (seconds: number) =>
+      'Too many requests. Try again in ' +
+      seconds +
+      (seconds === 1 ? ' second.' : ' seconds.'),
+  },
   fields: {
     format: 'Format',
     quantity: 'Quantity',
-    passwordMinimum: 'Use at least ' + LIMITS.passwordMin + ' characters.',
   },
   catalog: {
     navigation: 'Catalog',

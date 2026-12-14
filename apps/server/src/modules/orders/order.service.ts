@@ -8,7 +8,7 @@ import type {
 } from '@library/shared';
 import type { ObjectId, WithId } from 'mongodb';
 import { MongoError } from 'mongodb';
-import mongoose from 'mongoose';
+import { transaction } from '../../common/transaction.js';
 import type { z } from 'zod';
 import { AppError } from '../../common/http/errors.js';
 import { duplicateKey, objectId } from '../../common/http/validate.js';
@@ -17,7 +17,8 @@ import { models } from '../../config/models.js';
 import type { OrderLine, OrderRecord } from '../../config/models.js';
 import { DATABASE, HTTP, MILLISECONDS, SERVER } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
-import { lineKey } from '../cart/cart.service.js';
+import { rentalFee, totalFee } from '../cart/fees.js';
+import { getCart, lineKey } from '../cart/cart.service.js';
 
 function orderDto(
   order: WithId<OrderRecord>,
@@ -76,77 +77,71 @@ export async function checkout(
   );
   let result: { order: WithId<OrderRecord>; replayed: boolean };
   try {
-    result = await mongoose.connection.getClient().withSession((session) =>
-      session.withTransaction(async () => {
-        // Check replay before the cart because a successful checkout clears it.
-        const stored = await orders.findOne(key, { session });
-        if (stored) return replay(stored);
-        const cart = await carts.findOne({ userId }, { session });
-        if (cart && cart.version !== cartVersion)
-          throw new AppError(ERROR_CODES.cartChanged);
-        if (!cart?.items.length) throw new AppError(ERROR_CODES.cartEmpty);
+    result = await transaction(async (session) => {
+      // Check replay before the cart because a successful checkout clears it.
+      const stored = await orders.findOne(key, { session });
+      if (stored) return replay(stored);
+      const cart = await getCart(userId, session);
+      if (cart.version !== cartVersion)
+        throw new AppError(ERROR_CODES.cartChanged);
+      if (!cart.items.length) throw new AppError(ERROR_CODES.cartEmpty);
 
-        const items: OrderLine[] = [];
-        for (const line of cart.items.toSorted((a, b) =>
-          lineKey(a).localeCompare(lineKey(b)),
-        )) {
-          const book = await books.findOneAndUpdate(
-            {
-              _id: line.bookId,
-              formats: {
-                $elemMatch: {
-                  format: line.format,
-                  availableCopies: { $gte: line.quantity },
-                },
+      const items: OrderLine[] = [];
+      for (const line of cart.items.toSorted((a, b) =>
+        lineKey(a).localeCompare(lineKey(b)),
+      )) {
+        const book = await books.findOneAndUpdate(
+          {
+            _id: line.bookId,
+            formats: {
+              $elemMatch: {
+                format: line.format,
+                availableCopies: { $gte: line.quantity },
               },
             },
-            {
-              $inc: { 'formats.$.availableCopies': -line.quantity },
-              $set: { updatedAt: orderDate },
-            },
-            { session, returnDocument: 'before' },
-          );
-          if (!book) throw new AppError(ERROR_CODES.insufficientStock);
-          items.push({
-            ...line,
-            title: book.title,
-            unitFeeMinor: settings.RENTAL_FEE_MINOR,
-            lineTotalMinor: settings.RENTAL_FEE_MINOR * line.quantity,
-          });
-        }
-
-        const order: OrderRecord = {
-          ...key,
-          requestHash,
-          items,
-          currency: settings.CURRENCY,
-          orderDate,
-          dueDate,
-          totalFeeMinor: items.reduce(
-            (sum, item) => sum + item.lineTotalMinor,
-            0,
-          ),
-        };
-        const { insertedId } = await orders.insertOne(order, { session });
-        const cleared = await carts.updateOne(
-          { userId, version: cartVersion },
-          { $set: { items: [], updatedAt: orderDate }, $inc: { version: 1 } },
-          { session },
-        );
-        if (!cleared.modifiedCount) throw new AppError(ERROR_CODES.cartChanged);
-        await emailJobs.insertOne(
-          {
-            orderId: insertedId,
-            recipient: user.email,
-            status: EMAIL_STATUS.pending,
-            attempts: 0,
-            nextAttemptAt: orderDate,
           },
-          { session },
+          {
+            $inc: { 'formats.$.availableCopies': -line.quantity },
+            $set: { updatedAt: orderDate },
+          },
+          { session, returnDocument: 'before' },
         );
-        return { order: { ...order, _id: insertedId }, replayed: false };
-      }),
-    );
+        if (!book) throw new AppError(ERROR_CODES.insufficientStock);
+        items.push({
+          ...line,
+          title: book.title,
+          ...rentalFee(settings.RENTAL_FEE_MINOR, line.quantity),
+        });
+      }
+
+      const order: OrderRecord = {
+        ...key,
+        requestHash,
+        items,
+        currency: settings.CURRENCY,
+        orderDate,
+        dueDate,
+        totalFeeMinor: totalFee(items),
+      };
+      const { insertedId } = await orders.insertOne(order, { session });
+      const cleared = await carts.updateOne(
+        { userId, version: cartVersion },
+        { $set: { items: [], updatedAt: orderDate }, $inc: { version: 1 } },
+        { session },
+      );
+      if (!cleared.modifiedCount) throw new AppError(ERROR_CODES.cartChanged);
+      await emailJobs.insertOne(
+        {
+          orderId: insertedId,
+          recipient: user.email,
+          status: EMAIL_STATUS.pending,
+          attempts: 0,
+          nextAttemptAt: orderDate,
+        },
+        { session },
+      );
+      return { order: { ...order, _id: insertedId }, replayed: false };
+    });
   } catch (error) {
     const uncertain =
       error instanceof MongoError &&

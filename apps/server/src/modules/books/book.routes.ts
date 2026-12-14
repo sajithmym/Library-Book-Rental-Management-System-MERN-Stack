@@ -1,21 +1,20 @@
+import { log } from '../../config/logger.js';
 import { pipeline } from 'node:stream/promises';
 import { ERROR_CODES } from '@library/shared';
 import { Router } from 'express';
 import type { RequestHandler, Request } from 'express';
 import multer from 'multer';
 import { AppError } from '../../common/http/errors.js';
-import { requestLimit } from '../../common/http/protection.js';
+import { noQuery, requestLimit } from '../../common/http/protection.js';
 import { sendSuccess } from '../../common/http/respond.js';
 import { objectId, validate } from '../../common/http/validate.js';
-import {
-  API_ROUTES,
-  COVER,
-  HTTP,
-  MESSAGES,
-  SERVER,
-} from '../../config/settings.js';
+import { API_ROUTES, COVER, HTTP, MESSAGES } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
-import { requireAdmin, requireAuth } from '../auth/auth.routes.js';
+import {
+  authenticatedUser,
+  requireAdmin,
+  requireAuth,
+} from '../auth/auth.routes.js';
 import { bookSchema, bookQuerySchema } from './book.schema.js';
 import {
   bookDto,
@@ -26,7 +25,7 @@ import {
 } from './book.service.js';
 import { openCover } from './cover.service.js';
 
-function coverBytes(req: Request, expectedFields: string[]): Buffer {
+function coverInput(req: Request, expectedFields: string[]) {
   const fields = Object.keys(req.body ?? {});
   if (!req.file) {
     throw new AppError(ERROR_CODES.validation, [
@@ -41,7 +40,7 @@ function coverBytes(req: Request, expectedFields: string[]): Buffer {
       { field: COVER.fields.book, message: MESSAGES.api.coverFields },
     ]);
   }
-  return req.file.buffer;
+  return { bytes: req.file.buffer, declaredType: req.file.mimetype };
 }
 
 export function bookRoutes(settings: Settings) {
@@ -49,7 +48,7 @@ export function bookRoutes(settings: Settings) {
   let inFlight = 0;
   const limitConcurrent: RequestHandler = (_req, res, next) => {
     if (inFlight >= COVER.maxConcurrentUploads) {
-      res.setHeader(HTTP.headers.retryAfter, COVER.retryAfterSeconds);
+      res.setHeader(HTTP.headers.retryAfter, HTTP.retryAfterSeconds);
       throw new AppError(ERROR_CODES.rateLimited);
     }
     inFlight++;
@@ -72,6 +71,11 @@ export function bookRoutes(settings: Settings) {
       ]);
     }
 
+    if (
+      Number(req.headers['content-length']) >
+      settings.MAX_COVER_BYTES + COVER.multipartOverhead
+    )
+      throw new AppError(ERROR_CODES.fileTooLarge);
     // Multer limit errors have codes. Busboy framing errors are plain Errors.
     readMultipart(req, res, (error: unknown) => {
       if (
@@ -98,42 +102,48 @@ export function bookRoutes(settings: Settings) {
   const uploadGuards = [
     requireAuth(settings),
     requireAdmin,
-    requestLimit(SERVER.rateLimits.upload),
+    noQuery,
+    requestLimit('upload'),
+    requestLimit('upload', (_req, res) => authenticatedUser(res).id),
     limitConcurrent,
     upload,
   ];
 
-  router.get('/', requestLimit(SERVER.rateLimits.catalog), async (req, res) => {
+  router.get('/', requestLimit('catalog'), async (req, res) => {
     const result = await listBooks(validate(bookQuerySchema, req.query));
     res.json({ success: true, ...result });
   });
-  router.get(API_ROUTES.bookId, async (req, res) =>
+  router.get(API_ROUTES.bookId, noQuery, async (req, res) =>
     sendSuccess(res, bookDto(await getBook(objectId(req.params.bookId)))),
   );
-  router.get(API_ROUTES.bookId + API_ROUTES.cover, async (req, res) => {
-    const book = await getBook(objectId(req.params.bookId));
-    const { stream, mediaType, size } = await openCover(book.coverFileId);
-    res.set({
-      [HTTP.headers.contentType]: mediaType,
-      [HTTP.headers.contentLength]: String(size),
-      [HTTP.headers.cacheControl]: HTTP.cache.revalidate,
-    });
-    try {
-      await pipeline(stream, res);
-    } catch (error) {
-      const clientClosed =
-        error instanceof Error &&
-        'code' in error &&
-        error.code === HTTP.prematureStreamClose;
-      if (!clientClosed)
-        console.warn(MESSAGES.logs.coverStreamFailed, {
-          requestId: res.locals.requestId,
-        });
-      if (!res.destroyed) res.destroy();
-    }
-  });
+  router.get(
+    API_ROUTES.bookId + API_ROUTES.cover,
+    noQuery,
+    async (req, res) => {
+      const book = await getBook(objectId(req.params.bookId));
+      const { stream, mediaType, size } = await openCover(book.coverFileId);
+      res.set({
+        [HTTP.headers.contentType]: mediaType,
+        [HTTP.headers.contentLength]: String(size),
+        [HTTP.headers.cacheControl]: HTTP.cache.revalidate,
+      });
+      try {
+        await pipeline(stream, res);
+      } catch (error) {
+        const clientClosed =
+          error instanceof Error &&
+          'code' in error &&
+          error.code === HTTP.prematureStreamClose;
+        if (!clientClosed)
+          log('warn', MESSAGES.logs.coverStreamFailed, {
+            requestId: res.locals.requestId,
+          });
+        if (!res.destroyed) res.destroy();
+      }
+    },
+  );
   router.post('/', ...uploadGuards, async (req, res) => {
-    const bytes = coverBytes(req, [COVER.fields.book]);
+    const cover = coverInput(req, [COVER.fields.book]);
     const field: unknown = req.body[COVER.fields.book];
     let json: unknown;
     try {
@@ -146,7 +156,7 @@ export function bookRoutes(settings: Settings) {
     }
     sendSuccess(
       res,
-      await createBook(validate(bookSchema, json), bytes),
+      await createBook(validate(bookSchema, json), cover),
       HTTP.created,
     );
   });
@@ -156,7 +166,7 @@ export function bookRoutes(settings: Settings) {
     async (req, res) => {
       sendSuccess(
         res,
-        await replaceCover(objectId(req.params.bookId), coverBytes(req, [])),
+        await replaceCover(objectId(req.params.bookId), coverInput(req, [])),
       );
     },
   );

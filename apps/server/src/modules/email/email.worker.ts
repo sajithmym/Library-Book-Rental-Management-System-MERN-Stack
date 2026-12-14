@@ -1,3 +1,4 @@
+import { log } from '../../config/logger.js';
 import { randomUUID } from 'node:crypto';
 import { EMAIL_STATUS } from '@library/shared';
 import { models } from '../../config/models.js';
@@ -36,7 +37,7 @@ export async function processNextEmail(
     },
   );
   if (exhausted.modifiedCount)
-    console.warn(MESSAGES.logs.emailLeaseExhausted, {
+    log('warn', MESSAGES.logs.emailLeaseExhausted, {
       count: exhausted.modifiedCount,
     });
   const leaseToken = randomUUID();
@@ -71,7 +72,7 @@ export async function processNextEmail(
       },
       $unset: clearLease,
     });
-    console.warn(MESSAGES.logs.emailFailed, {
+    log('warn', MESSAGES.logs.emailFailed, {
       jobId: job._id.toHexString(),
       reason: EMAIL.errors.orderMissing,
     });
@@ -100,7 +101,8 @@ export async function processNextEmail(
       },
       $unset: clearLease,
     });
-    console.warn(
+    log(
+      'warn',
       persisted.matchedCount
         ? failed
           ? MESSAGES.logs.emailFailed
@@ -120,7 +122,7 @@ export async function processNextEmail(
     $unset: { ...clearLease, lastErrorCode: '' },
   });
   if (!persisted.matchedCount)
-    console.warn(MESSAGES.logs.emailLeaseLost, {
+    log('warn', MESSAGES.logs.emailLeaseLost, {
       jobId: job._id.toHexString(),
     });
   return true;

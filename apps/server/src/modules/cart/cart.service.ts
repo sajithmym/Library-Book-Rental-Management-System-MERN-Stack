@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { ERROR_CODES, FORMATS, LIMITS } from '@library/shared';
 import type { BookFormat, CartDto, CartItemInput } from '@library/shared';
-import type { ClientSession, ObjectId } from 'mongodb';
-import mongoose from 'mongoose';
+import { rentalFee, totalFee } from './fees.js';
+import { type ClientSession, ObjectId } from 'mongodb';
+import { transaction } from '../../common/transaction.js';
 import { z } from 'zod';
 import { AppError } from '../../common/http/errors.js';
 import {
@@ -63,6 +64,11 @@ export function lineKey(item: {
   return item.bookId.toString() + ':' + item.format;
 }
 
+const storedLines = z
+  .array(itemSchema.extend({ bookId: z.instanceof(ObjectId) }))
+  .max(LIMITS.cartLines)
+  .refine((items) => new Set(items.map(lineKey)).size === items.length);
+
 type CartSnapshot = Pick<CartRecord, 'userId' | 'version' | 'items'>;
 
 export async function getCart(
@@ -73,6 +79,12 @@ export async function getCart(
     { userId },
     session ? { session } : {},
   );
+  if (
+    cart &&
+    (!versionSchema.safeParse(cart.version).success ||
+      !storedLines.safeParse(cart.items).success)
+  )
+    throw new AppError(ERROR_CODES.internalError);
   // A never-used cart is version zero. Reads and failed mutations leave no row.
   return cart ?? { userId, version: 0, items: [] };
 }
@@ -106,8 +118,7 @@ export async function cartDto(
       title: book?.title ?? MESSAGES.api.unavailableBook,
       coverUrl: book ? coverUrl(book._id) : null,
       isAvailable: availableCopies >= item.quantity,
-      unitFeeMinor: settings.RENTAL_FEE_MINOR,
-      lineTotalMinor: settings.RENTAL_FEE_MINOR * item.quantity,
+      ...rentalFee(settings.RENTAL_FEE_MINOR, item.quantity),
     };
   });
   return {
@@ -116,7 +127,7 @@ export async function cartDto(
     currency: settings.CURRENCY,
     rentalDays: settings.RENTAL_DAYS,
     totalQuantity: items.reduce((sum, item) => sum + item.quantity, 0),
-    totalFeeMinor: items.reduce((sum, item) => sum + item.lineTotalMinor, 0),
+    totalFeeMinor: totalFee(items),
   };
 }
 
@@ -233,41 +244,36 @@ export async function mergeCart(
     .digest('hex');
 
   try {
-    return await mongoose.connection.getClient().withSession((session) =>
-      session.withTransaction(async () => {
-        const receipt = await receipts.findOne(
-          { userId, mergeId },
-          { session },
-        );
-        if (receipt && receipt.payloadHash !== payloadHash)
-          throw new AppError(ERROR_CODES.idempotencyConflict);
-        const cart = await getCart(userId, session);
-        if (receipt) return cart;
+    return await transaction(async (session) => {
+      const receipt = await receipts.findOne({ userId, mergeId }, { session });
+      if (receipt && receipt.payloadHash !== payloadHash)
+        throw new AppError(ERROR_CODES.idempotencyConflict);
+      const cart = await getCart(userId, session);
+      if (receipt) return cart;
 
-        const lines = new Map(cart.items.map((line) => [lineKey(line), line]));
-        const changed = input.items.map((item) => {
-          const key = lineKey(item);
-          const line = {
-            bookId: objectId(item.bookId),
-            format: item.format,
-            quantity: (lines.get(key)?.quantity ?? 0) + item.quantity,
-          };
-          lines.set(key, line);
-          return line;
-        });
-        await validateStock(
-          changed,
-          (index) => 'items.' + index + '.quantity',
-          session,
-        );
-        const result = await writeCart(cart, [...lines.values()], session);
-        await receipts.insertOne(
-          { userId, mergeId, payloadHash, appliedAt: new Date() },
-          { session },
-        );
-        return result;
-      }),
-    );
+      const lines = new Map(cart.items.map((line) => [lineKey(line), line]));
+      const changed = input.items.map((item) => {
+        const key = lineKey(item);
+        const line = {
+          bookId: objectId(item.bookId),
+          format: item.format,
+          quantity: (lines.get(key)?.quantity ?? 0) + item.quantity,
+        };
+        lines.set(key, line);
+        return line;
+      });
+      await validateStock(
+        changed,
+        (index) => 'items.' + index + '.quantity',
+        session,
+      );
+      const result = await writeCart(cart, [...lines.values()], session);
+      await receipts.insertOne(
+        { userId, mergeId, payloadHash, appliedAt: new Date() },
+        { session },
+      );
+      return result;
+    });
   } catch (error) {
     if (!duplicateKey(error)) throw error;
     const receipt = await receipts.findOne({ userId, mergeId });

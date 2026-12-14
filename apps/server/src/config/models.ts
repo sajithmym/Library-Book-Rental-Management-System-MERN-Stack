@@ -13,6 +13,7 @@ export interface UserRecord {
   name: string;
   email: string;
   passwordHash: string;
+  sessionHashes?: string[];
   role: Role;
   createdAt: Date;
 }

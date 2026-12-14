@@ -1,12 +1,12 @@
 import { AVAILABILITY, CATEGORIES, FORMATS, LIMITS } from '@library/shared';
 import { z } from 'zod';
 import { COVER, MESSAGES } from '../../config/settings.js';
-import { paginationSchema } from '../../common/http/validate.js';
+import { paginationSchema, plainText } from '../../common/http/validate.js';
 
 export const bookSchema = z.strictObject({
-  title: z.string().trim().min(1).max(LIMITS.title),
-  author: z.string().trim().min(1).max(LIMITS.author),
-  description: z.string().trim().min(1).max(LIMITS.description),
+  title: plainText(LIMITS.title).min(1),
+  author: plainText(LIMITS.author).min(1),
+  description: plainText(LIMITS.description).min(1),
   category: z.enum(CATEGORIES),
   seedKey: z
     .string()
@@ -28,8 +28,8 @@ export const bookSchema = z.strictObject({
       MESSAGES.api.bookFormats,
     ),
 });
-export const bookQuerySchema = paginationSchema.extend({
-  q: z.string().trim().max(LIMITS.search).optional(),
+export const bookQuerySchema = paginationSchema.safeExtend({
+  q: plainText(LIMITS.search).optional(),
   category: z.enum(CATEGORIES).optional(),
   format: z.enum(FORMATS).optional(),
   availability: z.enum(AVAILABILITY).optional(),

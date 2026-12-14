@@ -30,7 +30,9 @@
     "audit:covers": "npm run audit:covers -w @library/server --",
     "test:integration": "npm run build:shared && npm run test:integration -w @library/server",
     "db:migrate": "npm run build:shared && npm run db:migrate -w @library/server",
-    "db:status": "npm run build:shared && npm run db:status -w @library/server"
+    "db:status": "npm run build:shared && npm run db:status -w @library/server",
+    "audit:dependencies": "npm audit --audit-level=moderate",
+    "check:security": "npm run audit:dependencies && npm test && npm run test:integration"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

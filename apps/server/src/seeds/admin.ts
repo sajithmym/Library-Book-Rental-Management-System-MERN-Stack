@@ -17,7 +17,7 @@ import {
   loadSettings,
   MESSAGES,
 } from '../config/settings.js';
-import { registerSchema } from '../modules/auth/auth.service.js';
+import { registerSchema } from '../modules/auth/auth.schema.js';
 
 try {
   const runtime = loadRuntimeConfig();

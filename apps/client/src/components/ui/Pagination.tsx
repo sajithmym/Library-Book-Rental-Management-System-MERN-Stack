@@ -1,3 +1,4 @@
+import { LIMITS } from '@library/shared';
 import type { Pagination as Page } from '@library/shared';
 import { Button } from './Button';
 
@@ -26,7 +27,11 @@ export function Pagination({
       </span>
       <Button
         variant="secondary"
-        disabled={meta.page >= meta.totalPages}
+        disabled={
+          meta.page >= meta.totalPages ||
+          meta.page >= LIMITS.page ||
+          meta.page * meta.limit > LIMITS.maxOffset
+        }
         onClick={() => onPage(meta.page + 1)}
       >
         Next

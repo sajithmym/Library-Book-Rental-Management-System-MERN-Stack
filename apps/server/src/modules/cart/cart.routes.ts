@@ -1,3 +1,4 @@
+import { noQuery, requestLimit } from '../../common/http/protection.js';
 import { Router } from 'express';
 import { sendSuccess } from '../../common/http/respond.js';
 import { objectId, validate } from '../../common/http/validate.js';
@@ -18,7 +19,13 @@ import {
 
 export function cartRoutes(settings: Settings) {
   const router = Router();
-  router.use(requireAuth(settings));
+  router.use(
+    requireAuth(settings),
+    requestLimit('cart', (_req, res) => authenticatedUser(res).id),
+  );
+  router.use((req, res, next) =>
+    req.method === 'DELETE' ? next() : noQuery(req, res, next),
+  );
   router.get('/', async (_req, res) => {
     sendSuccess(
       res,

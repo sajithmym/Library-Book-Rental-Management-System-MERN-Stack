@@ -3,25 +3,15 @@ import type { UserDto } from '@library/shared';
 import { Router } from 'express';
 import type { CookieOptions, RequestHandler, Response } from 'express';
 import { AppError } from '../../common/http/errors.js';
-import { requestLimit } from '../../common/http/protection.js';
+import { noBody, noQuery, requestLimit } from '../../common/http/protection.js';
 import { sendSuccess } from '../../common/http/respond.js';
 import { validate } from '../../common/http/validate.js';
-import {
-  API_ROUTES,
-  AUTH,
-  HTTP,
-  MILLISECONDS,
-  SERVER,
-} from '../../config/settings.js';
+import { API_ROUTES, AUTH, HTTP, MILLISECONDS } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
-import {
-  login,
-  loginSchema,
-  readSession,
-  register,
-  registerSchema,
-  signSession,
-} from './auth.service.js';
+import { login, register } from './auth.service.js';
+import { emailSchema, loginSchema, registerSchema } from './auth.schema.js';
+import { readSession, revokeSession } from './session.service.js';
+import { pseudonym } from '../../config/logger.js';
 
 declare module 'express-serve-static-core' {
   interface Locals {
@@ -55,32 +45,73 @@ export function authRoutes(settings: Settings) {
     ...AUTH.cookieOptions,
     secure: settings.NODE_ENV === 'production',
   };
-  const credentialsLimit = requestLimit(SERVER.rateLimits.credentials);
-
-  router.use((_req, res, next) => {
+  const byAccount = requestLimit(
+    'account',
+    (_req, res) => res.locals.account ?? '',
+  );
+  const accountLimit: RequestHandler = (req, res, next) => {
+    const parsed = emailSchema.safeParse(req.body?.email);
+    if (!parsed.success) {
+      next();
+      return;
+    }
+    res.locals.account = pseudonym(parsed.data);
+    byAccount(req, res, next);
+  };
+  const guards = [
+    requestLimit('credentials'),
+    requestLimit('authGlobal', () => 'all'),
+    accountLimit,
+  ];
+  let active = 0;
+  async function authenticate(
+    res: Response,
+    action: () => ReturnType<typeof login>,
+    status: number,
+  ) {
+    if (active >= AUTH.maxConcurrentHashes) {
+      res.setHeader(HTTP.headers.retryAfter, HTTP.retryAfterSeconds);
+      throw new AppError(ERROR_CODES.rateLimited);
+    }
+    active++;
+    try {
+      const { user, token } = await action();
+      res.locals.auth = user;
+      res.cookie(AUTH.cookie, token, {
+        ...cookie,
+        maxAge: settings.JWT_TTL_SECONDS * MILLISECONDS.second,
+      });
+      sendSuccess(res, user, status);
+    } finally {
+      active--;
+    }
+  }
+  router.use(noQuery, (_req, res, next) => {
     res.setHeader(HTTP.headers.cacheControl, HTTP.cache.noStore);
     next();
   });
-  router.post(API_ROUTES.register, credentialsLimit, async (req, res) => {
-    const user = await register(validate(registerSchema, req.body), settings);
-    res.cookie(AUTH.cookie, signSession(user, settings), {
-      ...cookie,
-      maxAge: settings.JWT_TTL_SECONDS * MILLISECONDS.second,
-    });
-    sendSuccess(res, user, HTTP.created);
-  });
-  router.post(API_ROUTES.login, credentialsLimit, async (req, res) => {
-    const user = await login(validate(loginSchema, req.body), settings);
-    res.cookie(AUTH.cookie, signSession(user, settings), {
-      ...cookie,
-      maxAge: settings.JWT_TTL_SECONDS * MILLISECONDS.second,
-    });
-    sendSuccess(res, user);
-  });
+  router.post(API_ROUTES.register, ...guards, (req, res) =>
+    authenticate(
+      res,
+      () => register(validate(registerSchema, req.body), settings),
+      HTTP.created,
+    ),
+  );
+  router.post(API_ROUTES.login, ...guards, (req, res) =>
+    authenticate(
+      res,
+      () => login(validate(loginSchema, req.body), settings),
+      HTTP.ok,
+    ),
+  );
   router.get(API_ROUTES.session, requireAuth(settings), (_req, res) =>
     sendSuccess(res, authenticatedUser(res)),
   );
-  router.post(API_ROUTES.logout, (_req, res) => {
+  router.post(API_ROUTES.logout, noBody, async (req, res) => {
+    res.locals.actorId = await revokeSession(
+      req.cookies[AUTH.cookie],
+      settings,
+    );
     res.clearCookie(AUTH.cookie, cookie);
     sendSuccess(res, { loggedOut: true });
   });

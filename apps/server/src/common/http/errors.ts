@@ -1,6 +1,7 @@
 import { ERROR_CODES } from '@library/shared';
 import type { ErrorCode, ErrorDetail, ErrorResponse } from '@library/shared';
 import {
+  MongoError,
   MongoNetworkError,
   MongoNotConnectedError,
   MongoOperationTimeoutError,
@@ -50,6 +51,15 @@ function getErrorCode(error: unknown): ErrorCode {
       : ERROR_CODES.validation;
   }
   if (
+    error instanceof MongoServerError &&
+    error.code === DATABASE.duplicateKeyCode
+  )
+    return ERROR_CODES.resourceConflict;
+  if (
+    (error instanceof MongoError &&
+      Object.values(DATABASE.transactionLabels).some((label) =>
+        error.hasErrorLabel(label),
+      )) ||
     error instanceof DatabaseConnectionError ||
     error instanceof MongoNetworkError ||
     error instanceof MongoNotConnectedError ||
@@ -89,11 +99,13 @@ function getErrorCode(error: unknown): ErrorCode {
 
 export function handleError(
   error: unknown,
-  request: Request,
+  _request: Request,
   response: Response<ErrorResponse>,
-  next: NextFunction,
+  _next: NextFunction,
 ): void {
-  const { requestId, apiResource } = response.locals;
+  // Express identifies error middleware by its four-argument signature.
+  void _next;
+  const { requestId } = response.locals;
   const code = getErrorCode(error);
   const { status, message } = API_ERRORS[code];
   const details =
@@ -103,28 +115,13 @@ export function handleError(
         ? [{ field: COVER.fields.file, message: MESSAGES.api.coverFields }]
         : undefined;
 
-  if (status >= HTTP.failure || response.headersSent) {
-    const route: unknown = request.route?.path;
-    const cause = error instanceof AppError ? (error.cause ?? error) : error;
-    // Only log static routes and typed metadata. Driver errors can contain secrets.
-    console.error(MESSAGES.logs.apiRequestFailed, {
-      requestId,
-      method: request.method,
-      resource: apiResource,
-      route: typeof route === 'string' ? route : undefined,
-      code,
-      status,
-      mongoCode:
-        cause instanceof MongoServerError && typeof cause.code === 'number'
-          ? cause.code
-          : undefined,
-    });
-  }
-
+  response.locals.errorCode = code;
+  const cause = error instanceof AppError ? (error.cause ?? error) : error;
+  if (cause instanceof MongoServerError && typeof cause.code === 'number')
+    response.locals.mongoCode = cause.code;
   if (response.destroyed) return;
   if (response.headersSent) {
-    // Express closes a response after a failure during streaming.
-    next(new Error(message));
+    response.destroy();
     return;
   }
 
