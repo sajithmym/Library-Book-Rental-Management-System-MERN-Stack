@@ -1,8 +1,14 @@
+import { LIMITS } from '@library/shared';
 import type { HealthState } from '../api/health';
 
 export const uiText = {
   navigationLabel: 'Main navigation',
   skipToContent: 'Skip to content',
+  fields: {
+    format: 'Format',
+    quantity: 'Quantity',
+    passwordMinimum: 'Use at least ' + LIMITS.passwordMin + ' characters.',
+  },
   catalog: {
     navigation: 'Catalog',
     open: 'View catalog',

@@ -5,13 +5,15 @@ import { CATEGORIES, FORMATS, LIMITS } from '@library/shared';
 import type { BookDto } from '@library/shared';
 import { pageApi } from '../../api/http';
 import { Button } from '../../components/ui/Button';
-import { Input, Select } from '../../components/ui/Fields';
+import { Input } from '../../components/ui/Input';
+import { Select } from '../../components/ui/Select';
 import { ErrorState, Loading } from '../../components/ui/Feedback';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Pagination } from '../../components/ui/Pagination';
 import { keys } from '../../config/query-keys';
 import { routes } from '../../config/routes';
 import { site } from '../../config/site';
+import { uiText } from '../../config/ui.constants';
 import { BookCover } from './BookCover';
 
 const SEARCH_DELAY_MS = 300;
@@ -115,7 +117,7 @@ export function Catalog() {
           ))}
         </Select>
         <Select
-          label="Format"
+          label={uiText.fields.format}
           value={params.get('format') ?? ''}
           onChange={(event) => change('format', event.target.value)}
         >

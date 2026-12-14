@@ -6,11 +6,11 @@ import type { BookDto, CartItemDto } from '@library/shared';
 import { api } from '../api/http';
 import { Container } from '../components/layout/Container';
 import { Button } from '../components/ui/Button';
-import { buttonStyles } from '../components/ui/button.styles';
+import { ButtonLink } from '../components/ui/ButtonLink';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState, Loading, Notice } from '../components/ui/Feedback';
-import { Input } from '../components/ui/Fields';
+import { QuantityControl } from '../components/ui/QuantityControl';
 import { keys } from '../config/query-keys';
 import { routes } from '../config/routes';
 import { useSession } from '../features/auth/session';
@@ -82,10 +82,7 @@ function CartRow({
           }}
         >
           <div className="w-24">
-            <Input
-              label="Quantity"
-              type="number"
-              min={1}
+            <QuantityControl
               max={max}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
@@ -249,24 +246,19 @@ export function CartPage() {
                 Log in to save your cart and view the rental total before
                 checkout.
               </p>
-              <Link
-                className={buttonStyles('primary')}
+              <ButtonLink
                 to={
                   routes.login + '?next=' + encodeURIComponent(routes.checkout)
                 }
               >
                 Log in to checkout
-              </Link>
+              </ButtonLink>
             </>
           ) : (
             <EmptyState
               title="Your cart is empty"
               description="Choose a book and format to add a rental."
-              action={
-                <Link className={buttonStyles('primary')} to={routes.catalog}>
-                  Browse books
-                </Link>
-              }
+              action={<ButtonLink to={routes.catalog}>Browse books</ButtonLink>}
             />
           )}
         </>
@@ -320,12 +312,9 @@ export function CartPage() {
                     confirmed at checkout.
                   </p>
                   {ready && (
-                    <Link
-                      className={buttonStyles('primary')}
-                      to={routes.checkout}
-                    >
+                    <ButtonLink to={routes.checkout}>
                       Review checkout
-                    </Link>
+                    </ButtonLink>
                   )}
                   {!ready && !haveGuest && (
                     <Notice error>
@@ -339,12 +328,9 @@ export function CartPage() {
                 title="Your saved cart is empty"
                 description="Choose a book and format to add a rental."
                 action={
-                  <Link
-                    className={buttonStyles('secondary')}
-                    to={routes.catalog}
-                  >
+                  <ButtonLink variant="secondary" to={routes.catalog}>
                     Browse books
-                  </Link>
+                  </ButtonLink>
                 }
               />
             ))}

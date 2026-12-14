@@ -6,6 +6,7 @@ import type { OrderDto, EmailStatus } from '@library/shared';
 import { api, pageApi } from '../api/http';
 import { Container } from '../components/layout/Container';
 import { Button } from '../components/ui/Button';
+import { ButtonLink } from '../components/ui/ButtonLink';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState, Loading, Notice } from '../components/ui/Feedback';
 import { Pagination } from '../components/ui/Pagination';
@@ -46,9 +47,9 @@ export function OrdersPage() {
           title="No rentals on this page"
           description="Confirmed rentals appear in your history."
           action={
-            <Link className="text-brand underline" to={routes.catalog}>
+            <ButtonLink variant="secondary" to={routes.catalog}>
               Browse books
-            </Link>
+            </ButtonLink>
           }
         />
       )}

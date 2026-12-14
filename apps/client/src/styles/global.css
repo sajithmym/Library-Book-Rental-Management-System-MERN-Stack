@@ -10,3 +10,71 @@
     @apply outline-2 outline-offset-4 outline-focus;
   }
 }
+
+@layer components {
+  .library-field {
+    @apply min-h-11 w-full min-w-0 rounded-control border border-control-line bg-surface px-3 py-2 text-content placeholder:text-muted disabled:cursor-not-allowed disabled:bg-canvas disabled:text-muted motion-safe:transition-colors;
+  }
+
+  .library-field[type='number'] {
+    @apply tabular-nums;
+  }
+
+  @media (hover: hover) {
+    .library-field:enabled:hover {
+      @apply border-brand bg-canvas;
+    }
+  }
+
+  .library-field:enabled:is(:focus, :open) {
+    @apply border-brand-hover bg-surface;
+    outline: 0;
+  }
+
+  .library-field[aria-invalid]:not([aria-invalid='false']) {
+    @apply border-danger focus:border-danger-hover;
+  }
+
+  @media (forced-colors: active) {
+    .library-field:enabled:is(:focus, :open) {
+      border-color: Highlight;
+    }
+  }
+
+  /* Browsers without a customizable picker keep the native menu. */
+  @supports (appearance: base-select) and selector(::picker(select)) {
+    .library-select:not([multiple], [size]),
+    .library-select:not([multiple], [size])::picker(select) {
+      appearance: base-select;
+    }
+
+    .library-select::picker(select) {
+      @apply mt-1 max-h-64 overflow-y-auto rounded-control border border-line bg-surface p-1 text-content shadow-sm;
+    }
+
+    .library-select::picker-icon {
+      @apply text-muted;
+    }
+
+    .library-select:open::picker-icon {
+      rotate: 180deg;
+    }
+
+    .library-select:not([multiple], [size]) option {
+      @apply min-h-11 items-center gap-2 rounded-sm px-3 py-2;
+    }
+
+    .library-select:not([multiple], [size]) option:checked {
+      @apply bg-brand-subtle font-semibold text-brand;
+    }
+
+    .library-select:not([multiple], [size])
+      option:not(:disabled):is(:hover, :focus-visible) {
+      @apply bg-canvas text-brand outline-offset-[-2px];
+    }
+
+    .library-select option::checkmark {
+      @apply order-1 ms-auto text-brand;
+    }
+  }
+}

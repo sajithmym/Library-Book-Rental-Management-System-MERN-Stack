@@ -10,10 +10,11 @@ import { api, ApiError } from '../api/http';
 import { clearPrivate } from '../app/providers';
 import { Container } from '../components/layout/Container';
 import { Button } from '../components/ui/Button';
-import { Input } from '../components/ui/Fields';
+import { Input } from '../components/ui/Input';
 import { ErrorState, Loading } from '../components/ui/Feedback';
 import { keys } from '../config/query-keys';
 import { routes, safeDestination } from '../config/routes';
+import { uiText } from '../config/ui.constants';
 import { useSession } from '../features/auth/session';
 import { mergeGuestCart } from '../features/cart/cart';
 
@@ -24,7 +25,7 @@ const loginSchema = z.object({
     .pipe(z.email('Enter a valid email address.').max(LIMITS.email)),
   password: z
     .string()
-    .min(LIMITS.passwordMin, 'Use at least eight characters.')
+    .min(LIMITS.passwordMin, uiText.fields.passwordMinimum)
     .refine(
       (value) => new TextEncoder().encode(value).length <= LIMITS.passwordBytes,
       'Use no more than 72 UTF-8 bytes.',
@@ -172,6 +173,11 @@ export function AuthPage({
                 registerAccount ? 'new-password' : 'current-password'
               }
               {...register('password')}
+              hint={
+                registerAccount && !errors.password
+                  ? uiText.fields.passwordMinimum
+                  : undefined
+              }
               error={errors.password?.message}
             />
             {failure != null && <ErrorState error={failure} />}

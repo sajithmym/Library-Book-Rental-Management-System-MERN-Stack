@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { api, ApiError } from '../api/http';
 import { Container } from '../components/layout/Container';
 import { Button } from '../components/ui/Button';
+import { ButtonLink } from '../components/ui/ButtonLink';
 import { ErrorState, Loading, Notice } from '../components/ui/Feedback';
 import { keys } from '../config/query-keys';
 import { routes } from '../config/routes';
@@ -168,9 +169,9 @@ function Checkout({ userId }: { userId: string }) {
               ? 'Check previous checkout'
               : 'Confirm rental'}
         </Button>
-        <Link className="text-brand underline" to={routes.cart}>
+        <ButtonLink variant="secondary" to={routes.cart}>
           Review cart
-        </Link>
+        </ButtonLink>
         {intent && (
           <Link className="text-brand underline" to={routes.orders}>
             View rentals

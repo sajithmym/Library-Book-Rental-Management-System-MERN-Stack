@@ -6,10 +6,13 @@ import type { BookDto, BookFormat } from '@library/shared';
 import { api, ApiError } from '../api/http';
 import { Container } from '../components/layout/Container';
 import { Button } from '../components/ui/Button';
+import { ButtonLink } from '../components/ui/ButtonLink';
 import { ErrorState, Loading, Notice } from '../components/ui/Feedback';
-import { Input, Select } from '../components/ui/Fields';
+import { QuantityControl } from '../components/ui/QuantityControl';
+import { Select } from '../components/ui/Select';
 import { keys } from '../config/query-keys';
 import { routes } from '../config/routes';
+import { uiText } from '../config/ui.constants';
 import { useSession } from '../features/auth/session';
 import { BookCover } from '../features/books/BookCover';
 import { useCart, useCartMutation } from '../features/cart/cart';
@@ -91,7 +94,7 @@ function RentalForm({ book }: { book: BookDto }) {
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Select
-          label="Format"
+          label={uiText.fields.format}
           value={format ?? ''}
           onChange={(event) => {
             setFormat(
@@ -109,10 +112,7 @@ function RentalForm({ book }: { book: BookDto }) {
             </option>
           ))}
         </Select>
-        <Input
-          label="Quantity"
-          type="number"
-          min={1}
+        <QuantityControl
           max={Math.max(1, max)}
           value={quantity}
           disabled={!max}
@@ -150,9 +150,9 @@ function RentalForm({ book }: { book: BookDto }) {
         >
           {mutation.isPending ? 'Adding…' : 'Add to cart'}
         </Button>
-        <Link className="text-brand underline" to={routes.cart}>
+        <ButtonLink variant="secondary" to={routes.cart}>
           View cart
-        </Link>
+        </ButtonLink>
       </div>
     </form>
   );

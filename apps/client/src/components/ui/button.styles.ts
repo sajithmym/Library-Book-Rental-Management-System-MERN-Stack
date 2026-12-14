@@ -1,13 +1,13 @@
 const base =
-  'inline-flex min-h-11 items-center justify-center gap-3 rounded-control border px-4 py-2 text-sm font-semibold no-underline motion-safe:transition-colors focus-visible:transition-none disabled:cursor-not-allowed disabled:opacity-60';
+  'inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-control border px-4 py-2 text-center text-sm font-semibold no-underline focus-visible:outline-offset-2 motion-safe:transition-colors disabled:cursor-not-allowed disabled:opacity-60';
 
 const variants = {
   primary:
     'border-transparent bg-brand text-on-brand hover:not-disabled:bg-brand-hover',
   secondary:
-    'border-control-line bg-surface text-brand enabled:hover:border-brand enabled:hover:bg-brand-subtle',
+    'border-control-line bg-surface text-brand hover:not-disabled:border-brand hover:not-disabled:bg-brand-subtle',
   danger:
-    'border-transparent bg-danger text-on-brand enabled:hover:bg-danger-hover',
+    'border-transparent bg-danger text-on-brand hover:not-disabled:bg-danger-hover',
 } as const;
 
 export type ButtonVariant = keyof typeof variants;
