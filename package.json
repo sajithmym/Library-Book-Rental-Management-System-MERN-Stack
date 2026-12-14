@@ -22,7 +22,7 @@
     "lint": "eslint .",
     "format:check": "prettier --check .",
     "typecheck": "npm run build:shared && npm run typecheck -w @library/server -w @library/client",
-    "test": "npm run build:shared && npm test -w @library/server"
+    "test": "npm run build:shared && npm test -w @library/server -w @library/client"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

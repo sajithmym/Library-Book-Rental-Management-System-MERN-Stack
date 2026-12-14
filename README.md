@@ -40,14 +40,15 @@ an earlier MongoDB 8 volume. [MongoDB replica-set upgrade guide](https://www.mon
 
 ```text
 apps/
-  client/          React 19 and Vite 8
+  client/          React 19, Vite 8, and Tailwind CSS 4
     src/
       app/         Application entry component
       api/         Browser HTTP requests and response validation
-      components/ Shared layout
+      components/ Shared layout and UI controls
       features/   Service-status presentation and state
       pages/      Page composition
-      styles/     Global styles and design tokens
+      styles/     Tailwind entry point and semantic design tokens
+      tests/      React Testing Library component tests
   server/          Express 5 and Mongoose 9
     src/
       app.ts       Express factory, usable without starting a listener
@@ -68,6 +69,11 @@ data access below the relevant server feature as each workflow is implemented.
 The lockfile records the exact JavaScript dependency versions. TypeScript
 stays on 6.0.x for compatibility with the stable ESLint parser.
 [typescript-eslint compatibility](https://typescript-eslint.io/users/dependency-versions/)
+
+Tailwind CSS v4 compiles through the Vite plugin. Add responsive utilities in
+components, reusable styles in shared UI controls, and semantic color and
+spacing tokens in `apps/client/src/styles/tokens.css`. Use complete, static
+class names for reusable variants. [Tailwind Vite guide](https://tailwindcss.com/docs/installation/using-vite)
 
 ## Configuration
 
@@ -93,6 +99,10 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+`npm test` builds the shared contracts and runs both the Express tests and the
+Vitest frontend tests. The frontend tests cover the current catalog empty state,
+service status, retry, and render recovery.
 
 For a production deployment, serve `apps/client/dist` as static files over
 HTTPS and proxy `/api/v1` to the API on the same origin. Run the compiled

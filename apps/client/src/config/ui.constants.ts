@@ -1,0 +1,41 @@
+import type { HealthState } from '../api/health';
+
+export const uiText = {
+  navigationLabel: 'Main navigation',
+  skipToContent: 'Skip to content',
+  catalog: {
+    navigation: 'Catalog',
+    open: 'View catalog',
+    title: 'Book catalog',
+    emptyTitle: 'The catalog is coming soon',
+    emptyDetail: 'Book listings and rental availability will appear here.',
+  },
+  serviceStatus: {
+    title: 'Service status',
+    refresh: 'Refresh status',
+    refreshPending: 'Checking status…',
+    states: {
+      checking: {
+        label: 'Checking connection',
+        detail: 'Contacting the library API.',
+      },
+      ready: {
+        label: 'Online',
+        detail: 'The library API and database are ready.',
+      },
+      unavailable: {
+        label: 'Temporarily unavailable',
+        detail: 'The API responded, but the database is not ready.',
+      },
+      offline: {
+        label: 'Connection unavailable',
+        detail: 'Could not confirm that the library API is ready.',
+      },
+    } satisfies Record<HealthState, { label: string; detail: string }>,
+  },
+  renderError: {
+    title: 'The library could not load',
+    detail: 'Reload the page to try again.',
+    retry: 'Reload page',
+  },
+} as const;

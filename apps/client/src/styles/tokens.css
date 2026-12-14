@@ -1,0 +1,28 @@
+@theme {
+  --color-brand: #2b4736;
+  --color-brand-hover: #1c3326;
+  --color-brand-subtle: #e8eee3;
+  --color-on-brand: #fbfaf5;
+  --color-canvas: #fbfaf5;
+  --color-surface: #fffef9;
+  --color-feature: #f3f0e4;
+  --color-content: #242c24;
+  --color-muted: #536052;
+  --color-line: #dddcd1;
+  --color-control-line: #878e80;
+  --color-focus: #854928;
+  --color-danger: #a12424;
+  --color-danger-hover: #801b1b;
+  --color-success: #2f6f49;
+  --color-warning: #994923;
+  --radius-control: 0.625rem;
+  --radius-panel: 0.625rem;
+  --font-sans: system-ui, sans-serif;
+  --font-heading: Georgia, 'Times New Roman', serif;
+  --text-display: clamp(3rem, 6.5vw, 5.75rem);
+  --text-section: clamp(1.75rem, 3vw, 2.35rem);
+  --text-lead: clamp(1rem, 2vw, 1.15rem);
+  --tracking-display: -0.055em;
+  --container-page: 79rem;
+  --spacing-page-gutter: clamp(1.25rem, 4vw, 3rem);
+}

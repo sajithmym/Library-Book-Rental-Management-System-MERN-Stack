@@ -1,36 +1,27 @@
 import type { ReactNode } from 'react';
 import { site } from '../../config/site';
+import { uiText } from '../../config/ui.constants';
+import { buttonStyles } from '../ui/button.styles';
+import { Header } from './Header';
 
 export function AppLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <a
-        className="skip-link button button--primary"
+        className={buttonStyles(
+          'primary',
+          'fixed start-page-gutter top-2 z-10 -translate-y-[200%] focus:translate-y-0',
+        )}
         href={`#${site.sections.main}`}
       >
-        Skip to content
+        {uiText.skipToContent}
       </a>
-      <header className="site-header">
-        <div className="container site-header__inner">
-          <a className="brand" href="/" aria-label={`${site.name} home`}>
-            <span className="brand__mark" aria-hidden="true">
-              <span className="book-mark" />
-            </span>
-            {site.name}
-          </a>
-          <nav aria-label="Main navigation">
-            <ul className="site-nav">
-              <li>
-                <a href={`#${site.sections.catalog}`}>Catalog</a>
-              </li>
-              <li>
-                <a href={`#${site.sections.status}`}>Service status</a>
-              </li>
-            </ul>
-          </nav>
-        </div>
-      </header>
-      <main id={site.sections.main} tabIndex={-1}>
+      <Header />
+      <main
+        className="focus:outline-none"
+        id={site.sections.main}
+        tabIndex={-1}
+      >
         {children}
       </main>
     </>
