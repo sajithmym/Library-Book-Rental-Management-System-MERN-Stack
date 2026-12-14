@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import { FORMATS, LIMITS } from '@library/shared';
+import { cartItemsSchema, quantitySchema } from '@library/shared/validation';
+import { LIMITS, itemKey } from '@library/shared';
 import type { CartItemInput } from '@library/shared';
 import { z } from 'zod';
 
@@ -7,27 +8,12 @@ const STORAGE_KEY = 'library.guest-cart.v1';
 const schema = z.strictObject({
   version: z.literal(1),
   mergeId: z.uuid(),
-  items: z
-    .array(
-      z.strictObject({
-        bookId: z
-          .string()
-          .regex(/^[a-f0-9]{24}$/i)
-          .toLowerCase(),
-        format: z.enum(FORMATS),
-        quantity: z.number().int().min(1).max(LIMITS.quantity),
-      }),
-    )
-    .max(LIMITS.cartLines)
-    .refine((items) => new Set(items.map(itemKey)).size === items.length),
+  items: cartItemsSchema,
 });
 type GuestCart = z.infer<typeof schema>;
 type Snapshot = { cart: GuestCart; storageAvailable: boolean };
-export function itemKey(
-  item: Pick<CartItemInput, 'bookId' | 'format'>,
-): string {
-  return item.bookId + ':' + item.format;
-}
+export class GuestCartError extends Error {}
+
 function newCart(items: CartItemInput[] = []): GuestCart {
   return { version: 1, mergeId: crypto.randomUUID(), items };
 }
@@ -104,7 +90,7 @@ export function changeGuestItem(
   syncStorage();
   const { cart } = snapshot;
   if (expectedMergeId && expectedMergeId !== cart.mergeId)
-    throw new Error(
+    throw new GuestCartError(
       'The guest cart changed in another tab. Review the current items.',
     );
   const index = cart.items.findIndex((line) => itemKey(line) === itemKey(item));
@@ -118,20 +104,21 @@ export function changeGuestItem(
         ? item.quantity + (existing?.quantity ?? 0)
         : item.quantity;
     if (
-      !Number.isInteger(quantity) ||
-      quantity < 1 ||
-      quantity > LIMITS.quantity
+      !quantitySchema.safeParse(item.quantity).success ||
+      !quantitySchema.safeParse(quantity).success
     )
-      throw new Error(
+      throw new GuestCartError(
         'Choose a quantity between 1 and ' + LIMITS.quantity + '.',
       );
     if (quantity > (existing?.quantity ?? 0) && quantity > available)
-      throw new Error('That quantity is no longer available in this format.');
+      throw new GuestCartError(
+        'That quantity is no longer available in this format.',
+      );
     const line = { ...item, quantity };
     if (index !== -1) items[index] = line;
     else {
       if (items.length === LIMITS.cartLines)
-        throw new Error('Your cart has reached its item limit.');
+        throw new GuestCartError('Your cart has reached its item limit.');
       items.push(line);
     }
   }

@@ -10,10 +10,10 @@ import {
 import { API_ROUTES, HTTP } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
 import { authenticatedUser, requireAuth } from '../auth/auth.routes.js';
-import { versionSchema } from '../cart/cart.service.js';
+import { cartVersionSchema } from '@library/shared/validation';
 import { checkout, getOrder, listOrders } from './order.service.js';
 
-const checkoutSchema = z.strictObject({ cartVersion: versionSchema });
+const checkoutSchema = z.strictObject({ cartVersion: cartVersionSchema });
 const keySchema = z.strictObject({ idempotencyKey: z.uuid() });
 
 export function orderRoutes(settings: Settings) {

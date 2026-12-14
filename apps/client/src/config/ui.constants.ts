@@ -19,6 +19,17 @@ export const uiText = {
   fields: {
     format: 'Format',
     quantity: 'Quantity',
+    wholeQuantity: 'Enter a whole number of at least 1.',
+    quantityLimit: (max: number) =>
+      max === 1
+        ? 'You can select only 1 copy.'
+        : 'Choose up to ' + max + ' copies.',
+  },
+  cart: {
+    updateFailed: 'The cart could not be updated. Please try again.',
+    mergeChanged:
+      'The guest cart changed during the merge. Review both carts before merging again.',
+    mergeFailed: 'The guest cart could not be merged. Review it and try again.',
   },
   catalog: {
     navigation: 'Catalog',

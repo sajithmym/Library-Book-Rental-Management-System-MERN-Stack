@@ -9,7 +9,8 @@ import { validate } from '../../common/http/validate.js';
 import { API_ROUTES, AUTH, HTTP, MILLISECONDS } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
 import { login, register } from './auth.service.js';
-import { emailSchema, loginSchema, registerSchema } from './auth.schema.js';
+import { emailSchema, loginSchema } from '@library/shared/validation';
+import { registerSchema } from './auth.schema.js';
 import { readSession, revokeSession } from './session.service.js';
 import { pseudonym } from '../../config/logger.js';
 

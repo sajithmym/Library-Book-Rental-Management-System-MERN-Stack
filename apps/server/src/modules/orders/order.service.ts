@@ -18,7 +18,8 @@ import type { OrderLine, OrderRecord } from '../../config/models.js';
 import { DATABASE, HTTP, MILLISECONDS, SERVER } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
 import { rentalFee, totalFee } from '../cart/fees.js';
-import { getCart, lineKey } from '../cart/cart.service.js';
+import { lineKey } from '../cart/cart.schema.js';
+import { getCart } from '../cart/cart.service.js';
 
 function orderDto(
   order: WithId<OrderRecord>,

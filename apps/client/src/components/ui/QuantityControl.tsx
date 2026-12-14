@@ -13,6 +13,7 @@ export function QuantityControl(props: QuantityControlProps) {
       {...props}
       label={uiText.fields.quantity}
       type="number"
+      required
       min={1}
       step={1}
       inputMode="numeric"

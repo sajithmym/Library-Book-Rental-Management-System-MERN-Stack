@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
-import { ERROR_CODES, formatMoney } from '@library/shared';
-import type { OrderDto } from '@library/shared';
+import { ERROR_CODES, formatMoney, itemKey } from '@library/shared';
+import { cartVersionSchema } from '@library/shared/validation';
+import type { OrderDto, UserDto } from '@library/shared';
 import { z } from 'zod';
 import { api, ApiError } from '../api/http';
 import { Container } from '../components/layout/Container';
@@ -12,12 +13,12 @@ import { ErrorState, Loading, Notice } from '../components/ui/Feedback';
 import { keys } from '../config/query-keys';
 import { routes } from '../config/routes';
 import { useSession } from '../features/auth/session';
-import { useCart } from '../features/cart/cart';
+import { canCheckout, useCart } from '../features/cart/cart';
 import { useGuestCart } from '../storage/guest-cart';
 
 const intentSchema = z.strictObject({
   key: z.uuid(),
-  version: z.number().int().min(0),
+  version: cartVersionSchema,
 });
 type Intent = z.infer<typeof intentSchema>;
 
@@ -57,13 +58,16 @@ function Checkout({ userId }: { userId: string }) {
       }),
     onSuccess: async (order) => {
       persist(undefined);
+      void client.invalidateQueries({ queryKey: keys.books });
+      // A confirmation can arrive after the reader has signed out.
+      if (client.getQueryData<UserDto | null>(keys.session)?.id !== userId)
+        return;
       client.setQueryData(keys.order(userId, order.id), order);
       void client.invalidateQueries({ queryKey: keys.cart(userId) });
       void client.invalidateQueries({
         queryKey: keys.orders(userId),
         refetchType: 'inactive',
       });
-      void client.invalidateQueries({ queryKey: keys.books });
       await navigate(routes.order(order.id), { replace: true });
     },
     onError: (error) => {
@@ -81,18 +85,16 @@ function Checkout({ userId }: { userId: string }) {
     meta: { userId },
   });
 
-  const saved = cart.data;
-  const canStart =
-    saved &&
-    saved.items.length > 0 &&
-    saved.items.every((line) => line.isAvailable) &&
-    !guest.items.length;
+  const saved = cart.isSuccess ? cart.data : undefined;
+  const canStart = canCheckout(saved, guest.items.length > 0);
   function confirm() {
+    if (checkout.isPending) return;
+    // A lost response may follow a successful rental. Check the same key before creating another.
     if (intent) {
       checkout.mutate(intent);
       return;
     }
-    if (!canStart) return;
+    if (!saved || !canStart) return;
     const next = { key: crypto.randomUUID(), version: saved.version };
     persist(next);
     checkout.mutate(next);
@@ -124,7 +126,7 @@ function Checkout({ userId }: { userId: string }) {
               <ul className="divide-y divide-line">
                 {saved.items.map((item) => (
                   <li
-                    key={item.bookId + ':' + item.format}
+                    key={itemKey(item)}
                     className="flex flex-wrap justify-between gap-2 py-2"
                   >
                     <span>

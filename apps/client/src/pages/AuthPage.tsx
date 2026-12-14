@@ -3,41 +3,19 @@ import { useQueryClient } from '@tanstack/react-query';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
-import {
-  LIMITS,
-  meetsPasswordMinimum,
-  PASSWORD_MESSAGES,
-} from '@library/shared';
+import { PASSWORD_MESSAGES } from '@library/shared';
+import { loginSchema, registrationSchema } from '@library/shared/validation';
 import type { UserDto } from '@library/shared';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { api, ApiError } from '../api/http';
-import { clearPrivate } from '../app/providers';
 import { Container } from '../components/layout/Container';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { ErrorState, Loading } from '../components/ui/Feedback';
-import { keys } from '../config/query-keys';
 import { routes, safeDestination } from '../config/routes';
-import { useSession } from '../features/auth/session';
-import { mergeGuestCart } from '../features/cart/cart';
+import { startSession, useSession } from '../features/auth/session';
 
-const loginSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .pipe(z.email('Enter a valid email address.').max(LIMITS.email)),
-  password: z
-    .string()
-    .min(1, PASSWORD_MESSAGES.required)
-    .refine(
-      (value) => new TextEncoder().encode(value).length <= LIMITS.passwordBytes,
-      PASSWORD_MESSAGES.maximum,
-    ),
-});
-const namedSchema = loginSchema.extend({
-  name: z.string().trim().max(LIMITS.name).optional(),
-});
-type Credentials = z.input<typeof namedSchema>;
+type Credentials = z.input<typeof loginSchema> & { name?: string };
 
 export function AuthPage({
   registerAccount = false,
@@ -59,83 +37,52 @@ export function AuthPage({
     setError,
     formState: { errors, isSubmitting },
   } = useForm<Credentials>({
-    resolver: zodResolver(
-      namedSchema.superRefine((input, context) => {
-        if (registerAccount && !meetsPasswordMinimum(input.password)) {
-          context.addIssue({
-            code: 'custom',
-            path: ['password'],
-            message: PASSWORD_MESSAGES.minimum,
-          });
-        }
-        if (registerAccount && (input.name?.length ?? 0) < 2) {
-          context.addIssue({
-            code: 'custom',
-            path: ['name'],
-            message: 'Enter your name.',
-          });
-        }
-      }),
-    ),
-    defaultValues: { name: '', email: '', password: '' },
+    resolver: zodResolver(registerAccount ? registrationSchema : loginSchema),
+    mode: 'onTouched',
+    defaultValues: registerAccount
+      ? { name: '', email: '', password: '' }
+      : { email: '', password: '' },
   });
 
-  async function submit({ name, email, password }: Credentials) {
+  async function submit(credentials: Credentials) {
     setFailure(null);
-    let authenticated = false;
+    let user: UserDto;
     try {
-      const user = await api<UserDto>(
+      user = await api<UserDto>(
         registerAccount ? '/auth/register' : '/auth/login',
         {
           method: 'POST',
-          body: registerAccount
-            ? { name, email, password }
-            : { email, password },
+          body: credentials,
         },
       );
-      authenticated = true;
-      setMerging(true);
-      await clearPrivate(client);
-      await client.cancelQueries({ queryKey: keys.session });
-      client.setQueryData(keys.session, user);
-      const merged = await mergeGuestCart();
-      if (merged.cart) client.setQueryData(keys.cart(user.id), merged.cart);
-      await navigate(merged.cleared ? next : routes.cart, {
-        replace: true,
-        ...(merged.cleared
-          ? {}
-          : {
-              state: {
-                mergeWarning:
-                  'Your guest cart changed while it was being merged. Review both carts before merging again.',
-              },
-            }),
-      });
     } catch (error) {
-      if (authenticated) {
-        await navigate(routes.cart, {
-          replace: true,
-          state: {
-            mergeWarning:
-              error instanceof ApiError
-                ? error.message
-                : 'The guest cart could not be merged. Review it and try again.',
-          },
-        });
-        return;
-      }
-      setFailure(error);
+      let focused = false;
       if (error instanceof ApiError) {
-        for (const detail of error.details) {
+        for (const { field, message } of error.details) {
           if (
-            detail.field === 'name' ||
-            detail.field === 'email' ||
-            detail.field === 'password'
+            field === 'email' ||
+            field === 'password' ||
+            (registerAccount && field === 'name')
           ) {
-            setError(detail.field, { type: 'server', message: detail.message });
+            setError(
+              field,
+              { type: 'server', message },
+              { shouldFocus: !focused },
+            );
+            focused = true;
           }
         }
       }
+      if (!focused) setFailure(error);
+      return;
+    }
+    setMerging(true);
+    try {
+      const mergeWarning = await startSession(client, user);
+      await navigate(mergeWarning ? routes.cart : next, {
+        replace: true,
+        ...(mergeWarning ? { state: { mergeWarning } } : {}),
+      });
     } finally {
       setMerging(false);
     }
@@ -159,11 +106,13 @@ export function AuthPage({
           <form
             className="space-y-4 rounded-panel border border-line bg-surface p-5"
             noValidate
+            onChange={() => setFailure(null)}
             onSubmit={handleSubmit(submit)}
           >
             {registerAccount && (
               <Input
                 label="Name"
+                required
                 autoComplete="name"
                 {...register('name')}
                 error={errors.name?.message}
@@ -171,6 +120,7 @@ export function AuthPage({
             )}
             <Input
               label="Email"
+              required
               type="email"
               autoComplete="email"
               {...register('email')}
@@ -178,6 +128,7 @@ export function AuthPage({
             />
             <Input
               label="Password"
+              required
               type="password"
               autoComplete={
                 registerAccount ? 'new-password' : 'current-password'

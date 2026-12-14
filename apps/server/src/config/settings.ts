@@ -128,7 +128,6 @@ export const AUTH = {
     'abcdefghijklmnopqrstuvwxyz',
   ],
   minimumSecretSymbols: 12,
-  minimumNameCharacters: 2,
   secretBytes: 32,
   localSecretBytes: 48,
   defaultTokenIssuer: 'library-api',
@@ -244,10 +243,8 @@ export const MESSAGES = {
       'The upload is incomplete or malformed. Attach the cover again.',
     bookJson: 'Provide valid book JSON.',
     bookFormats: 'Each format may only appear once.',
-    cartDuplicates: 'A book and format can appear only once.',
     commonPassword: 'This password is too common. Choose a unique passphrase.',
     pagination: 'Choose an earlier page or a smaller page size.',
-    invalidText: 'Remove control characters and try again.',
     invalidField: 'Check this value and try again.',
     dimensions:
       'Use a single image up to ' +

@@ -4,10 +4,9 @@ import { randomBytes } from 'node:crypto';
 import { LIMITS } from '@library/shared';
 import { loadConfig } from '../src/config/env.js';
 import { loadSettings } from '../src/config/settings.js';
-import {
-  loginSchema,
-  registerSchema,
-} from '../src/modules/auth/auth.schema.js';
+import { loginSchema } from '@library/shared/validation';
+import { registerSchema } from '../src/modules/auth/auth.schema.js';
+import { addSchema, mergeSchema } from '../src/modules/cart/cart.schema.js';
 import { rentalFee, totalFee } from '../src/modules/cart/fees.js';
 
 test('registration counts Unicode code points, blocks common variants and respects bcrypt byte limits', () => {
@@ -93,5 +92,32 @@ test('fee helpers reject invalid quantities and unsafe arithmetic', () => {
       { lineTotalMinor: Number.MAX_SAFE_INTEGER },
       { lineTotalMinor: 1 },
     ]),
+  );
+});
+
+test('cart requests reject unexpected fields, invalid counts and duplicate book formats', () => {
+  const item = {
+    bookId: '0123456789abcdef01234567',
+    format: 'Paperback',
+    quantity: 1,
+  };
+  const add = { ...item, expectedVersion: 0 };
+  assert.ok(addSchema.safeParse(add).success);
+  for (const quantity of [0, 1.5, '1', LIMITS.quantity + 1])
+    assert.ok(!addSchema.safeParse({ ...add, quantity }).success);
+  assert.ok(!addSchema.safeParse({ ...add, unitFeeMinor: 1 }).success);
+  const mergeId = '6a4f869e-b187-44bd-b576-744693aaafb7';
+  assert.ok(!mergeSchema.safeParse({ mergeId, items: [] }).success);
+  assert.ok(
+    !mergeSchema.safeParse({
+      mergeId,
+      items: [item, { ...item, bookId: item.bookId.toUpperCase() }],
+    }).success,
+  );
+  assert.ok(
+    mergeSchema.safeParse({
+      mergeId,
+      items: [item, { ...item, format: 'Hardcover' }],
+    }).success,
   );
 });

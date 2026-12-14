@@ -1,7 +1,8 @@
 import { AVAILABILITY, CATEGORIES, FORMATS, LIMITS } from '@library/shared';
 import { z } from 'zod';
 import { COVER, MESSAGES } from '../../config/settings.js';
-import { paginationSchema, plainText } from '../../common/http/validate.js';
+import { plainText } from '@library/shared/validation';
+import { paginationSchema } from '../../common/http/validate.js';
 
 export const bookSchema = z.strictObject({
   title: plainText(LIMITS.title).min(1),

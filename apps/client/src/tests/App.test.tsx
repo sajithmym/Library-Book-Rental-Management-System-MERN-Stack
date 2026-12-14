@@ -7,6 +7,9 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import { Providers } from '../app/providers';
+import { Catalog } from '../features/books/Catalog';
 import { App } from '../app/App';
 import { AppErrorBoundary } from '../app/AppErrorBoundary';
 import { Button } from '../components/ui/Button';
@@ -165,4 +168,41 @@ test('offers a safe recovery action after a render error', () => {
   ).toBeTruthy();
   expect(screen.queryByText('Private diagnostic')).toBeNull();
   expect(onCaughtError).toHaveBeenCalled();
+});
+
+test('invalid catalog pagination can be cleared without resending the same bad query', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          success: false,
+          error: {
+            code: ERROR_CODES.validation,
+            message: 'Invalid page size.',
+          },
+        },
+        { status: 400 },
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        success: true,
+        data: [],
+        meta: { page: 1, limit: 10, totalItems: 0, totalPages: 0 },
+      }),
+    );
+  vi.stubGlobal('fetch', request);
+  render(
+    <Providers>
+      <MemoryRouter initialEntries={['/books?limit=999']}>
+        <Catalog />
+      </MemoryRouter>
+    </Providers>,
+  );
+  await screen.findByText('Invalid page size.');
+  expect(screen.queryByText('Try again')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+  await screen.findByText('The catalog is empty');
+  expect(request).toHaveBeenCalledTimes(2);
 });

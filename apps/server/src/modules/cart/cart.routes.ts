@@ -9,13 +9,10 @@ import {
   addSchema,
   editSchema,
   removeSchema,
-  lineSchema,
   mergeSchema,
-  cartDto,
-  changeCart,
-  getCart,
-  mergeCart,
-} from './cart.service.js';
+} from './cart.schema.js';
+import { cartLineSchema } from '@library/shared/validation';
+import { cartDto, changeCart, getCart, mergeCart } from './cart.service.js';
 
 export function cartRoutes(settings: Settings) {
   const router = Router();
@@ -46,7 +43,7 @@ export function cartRoutes(settings: Settings) {
     sendSuccess(res, await cartDto(cart, settings));
   });
   router.patch(API_ROUTES.cartLine, async (req, res) => {
-    const key = validate(lineSchema, req.params);
+    const key = validate(cartLineSchema, req.params);
     const { expectedVersion, quantity } = validate(editSchema, req.body);
     const cart = await changeCart(
       objectId(authenticatedUser(res).id),
@@ -57,7 +54,7 @@ export function cartRoutes(settings: Settings) {
     sendSuccess(res, await cartDto(cart, settings));
   });
   router.delete(API_ROUTES.cartLine, async (req, res) => {
-    const key = validate(lineSchema, req.params);
+    const key = validate(cartLineSchema, req.params);
     const { expectedVersion } = validate(removeSchema, req.query);
     const cart = await changeCart(
       objectId(authenticatedUser(res).id),

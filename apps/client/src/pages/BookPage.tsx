@@ -15,7 +15,12 @@ import { routes } from '../config/routes';
 import { uiText } from '../config/ui.constants';
 import { useSession } from '../features/auth/session';
 import { BookCover } from '../features/books/BookCover';
-import { useCart, useCartMutation } from '../features/cart/cart';
+import { readQuantity } from '../features/cart/quantity';
+import {
+  cartErrorMessage,
+  useCart,
+  useCartMutation,
+} from '../features/cart/cart';
 import { changeGuestItem, useGuestCart } from '../storage/guest-cart';
 
 function RentalForm({ book }: { book: BookDto }) {
@@ -41,19 +46,16 @@ function RentalForm({ book }: { book: BookDto }) {
     0,
     Math.min(LIMITS.quantity, selected?.availableCopies ?? 0) - alreadyAdded,
   );
-  const amount = Number(quantity);
-  const ready =
-    !session.isPending && !session.isError && (!userId || Boolean(cart.data));
+  const { amount, error } = readQuantity(quantity, max);
+  const canAdd =
+    session.isSuccess &&
+    (!userId || cart.isSuccess) &&
+    !mutation.isPending &&
+    max > 0 &&
+    amount !== undefined;
 
   async function add() {
-    if (
-      !format ||
-      !selected ||
-      !Number.isInteger(amount) ||
-      amount < 1 ||
-      amount > max
-    )
-      return;
+    if (!canAdd || !format || !selected) return;
     setMessage(undefined);
     const item = { bookId: book.id, format, quantity: amount };
     try {
@@ -74,13 +76,7 @@ function RentalForm({ book }: { book: BookDto }) {
       setQuantity('1');
       setMessage({ text: 'Added to your cart.', error: false });
     } catch (error) {
-      setMessage({
-        text:
-          error instanceof Error
-            ? error.message
-            : 'The cart could not be updated.',
-        error: true,
-      });
+      setMessage({ text: cartErrorMessage(error), error: true });
     }
   }
 
@@ -95,6 +91,7 @@ function RentalForm({ book }: { book: BookDto }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <Select
           label={uiText.fields.format}
+          disabled={mutation.isPending}
           value={format ?? ''}
           onChange={(event) => {
             setFormat(
@@ -115,8 +112,12 @@ function RentalForm({ book }: { book: BookDto }) {
         <QuantityControl
           max={Math.max(1, max)}
           value={quantity}
-          disabled={!max}
-          onChange={(event) => setQuantity(event.target.value)}
+          disabled={!max || mutation.isPending}
+          error={max ? error : undefined}
+          onChange={(event) => {
+            setQuantity(event.target.value);
+            setMessage(undefined);
+          }}
         />
       </div>
       {max === 0 && (
@@ -137,17 +138,7 @@ function RentalForm({ book }: { book: BookDto }) {
       )}
       {message && <Notice error={message.error}>{message.text}</Notice>}
       <div className="flex flex-wrap items-center gap-4">
-        <Button
-          type="submit"
-          isLoading={mutation.isPending}
-          disabled={
-            !ready ||
-            !max ||
-            !Number.isInteger(amount) ||
-            amount < 1 ||
-            amount > max
-          }
-        >
+        <Button type="submit" isLoading={mutation.isPending} disabled={!canAdd}>
           {mutation.isPending ? 'Adding…' : 'Add to cart'}
         </Button>
         <ButtonLink variant="secondary" to={routes.cart}>

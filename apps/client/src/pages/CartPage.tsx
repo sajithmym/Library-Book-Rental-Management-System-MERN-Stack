@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation } from 'react-router';
-import { formatMoney, LIMITS } from '@library/shared';
-import type { BookDto, CartItemDto } from '@library/shared';
+import { useLocation } from 'react-router';
+import { formatMoney, itemKey } from '@library/shared';
+import type { BookDto } from '@library/shared';
 import { api } from '../api/http';
 import { Container } from '../components/layout/Container';
 import { Button } from '../components/ui/Button';
@@ -10,12 +10,15 @@ import { ButtonLink } from '../components/ui/ButtonLink';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState, Loading, Notice } from '../components/ui/Feedback';
-import { QuantityControl } from '../components/ui/QuantityControl';
+import { CartRow } from '../features/cart/CartRow';
+import { uiText } from '../config/ui.constants';
 import { keys } from '../config/query-keys';
 import { routes } from '../config/routes';
 import { useSession } from '../features/auth/session';
-import { BookCover } from '../features/books/BookCover';
 import {
+  cacheCart,
+  canCheckout,
+  cartErrorMessage,
   mergeGuestCart,
   useCart,
   useCartMutation,
@@ -23,87 +26,8 @@ import {
 import {
   changeGuestItem,
   clearMergedGuestCart,
-  itemKey,
   useGuestCart,
 } from '../storage/guest-cart';
-
-type Line = Omit<CartItemDto, 'unitFeeMinor' | 'lineTotalMinor'> & {
-  price?: string;
-};
-
-function CartRow({
-  line,
-  busy,
-  save,
-  remove,
-}: {
-  line: Line;
-  busy: boolean;
-  save: (quantity: number) => void;
-  remove: () => void;
-}) {
-  const [draft, setDraft] = useState(String(line.quantity));
-  const quantity = Number(draft);
-  const max = Math.max(
-    line.quantity,
-    Math.min(LIMITS.quantity, line.availableCopies),
-  );
-  const valid = Number.isInteger(quantity) && quantity >= 1 && quantity <= max;
-  return (
-    <li className="grid grid-cols-[4rem_minmax(0,1fr)] gap-4 rounded-panel border border-line bg-surface p-4">
-      <BookCover
-        key={line.coverUrl ?? ''}
-        title={line.title}
-        url={line.coverUrl}
-      />
-      <div className="min-w-0 space-y-2">
-        <Link
-          to={routes.book(line.bookId)}
-          className="block wrap-break-word font-semibold text-brand underline"
-        >
-          {line.title}
-        </Link>
-        <p className="text-sm text-muted">
-          {line.format}
-          {line.price ? ' · ' + line.price : ''}
-        </p>
-        {!line.isAvailable && (
-          <Notice error>
-            {'Only ' +
-              line.availableCopies +
-              ' copies are currently available.'}
-          </Notice>
-        )}
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (valid && quantity !== line.quantity) save(quantity);
-          }}
-        >
-          <div className="w-24">
-            <QuantityControl
-              max={max}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              disabled={busy}
-            />
-          </div>
-          <Button
-            variant="secondary"
-            type="submit"
-            disabled={busy || !valid || quantity === line.quantity}
-          >
-            Update
-          </Button>
-          <Button variant="secondary" onClick={remove} disabled={busy}>
-            Remove
-          </Button>
-        </form>
-      </div>
-    </li>
-  );
-}
 
 function GuestItems({
   showTitle,
@@ -124,6 +48,7 @@ function GuestItems({
   });
 
   if (!cart.items.length) return null;
+  const byId = new Map(ids.map((id, index) => [id, books[index]]));
   return (
     <section className="space-y-4" aria-label="Guest cart items">
       {showTitle && <h2 className="font-heading text-2xl">Guest cart</h2>}
@@ -138,7 +63,7 @@ function GuestItems({
       )}
       <ul className="space-y-3">
         {cart.items.map((item) => {
-          const query = books[ids.indexOf(item.bookId)];
+          const query = byId.get(item.bookId);
           const book = query?.data;
           const availableCopies =
             book?.formats.find((variant) => variant.format === item.format)
@@ -161,11 +86,7 @@ function GuestItems({
                 cart.mergeId,
               );
             } catch (error) {
-              setFailure(
-                error instanceof Error
-                  ? error.message
-                  : 'The guest cart could not be updated.',
-              );
+              setFailure(cartErrorMessage(error));
             }
           }
           return (
@@ -208,25 +129,16 @@ export function CartPage() {
     },
     onSuccess: async (result) => {
       if (!userId) return;
-      const key = keys.cart(userId);
-      await client.cancelQueries({ queryKey: key });
-      const merged = result.cart;
-      if (merged) client.setQueryData(key, merged);
-      else await client.invalidateQueries({ queryKey: key });
-      if (!result.cleared)
-        setMessage(
-          'The guest cart changed during the merge. Review both carts before merging again.',
-        );
+      if (result.cart) await cacheCart(client, userId, result.cart);
+      else await client.invalidateQueries({ queryKey: keys.cart(userId) });
+      if (!result.cleared) setMessage(uiText.cart.mergeChanged);
     },
     meta: { userId },
   });
   const disabled = mutation.isPending || merge.isPending;
   const haveGuest = guest.items.length > 0;
-  const saved = cart.data;
-  const ready =
-    Boolean(saved?.items.length) &&
-    saved?.items.every((item) => item.isAvailable) &&
-    !haveGuest;
+  const saved = cart.isSuccess ? cart.data : undefined;
+  const ready = !disabled && canCheckout(saved, haveGuest);
   return (
     <Container className="space-y-6 py-8">
       <h1 className="font-heading text-section">Your cart</h1>
@@ -316,7 +228,7 @@ export function CartPage() {
                       Review checkout
                     </ButtonLink>
                   )}
-                  {!ready && !haveGuest && (
+                  {!ready && !disabled && cart.isSuccess && !haveGuest && (
                     <Notice error>
                       Review unavailable items before checkout.
                     </Notice>

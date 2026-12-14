@@ -73,6 +73,7 @@ export const EMAIL_STATUS = {
 } as const;
 
 export const LIMITS = {
+  nameMin: 2,
   name: 80,
   email: 254,
   passwordMin: 15,
@@ -132,6 +133,13 @@ export interface CartItemInput {
   format: BookFormat;
   quantity: number;
 }
+
+export function itemKey(
+  item: Pick<CartItemInput, 'bookId' | 'format'>,
+): string {
+  return item.bookId + ':' + item.format;
+}
+
 export interface CartItemDto extends CartItemInput {
   title: string;
   coverUrl: string | null;

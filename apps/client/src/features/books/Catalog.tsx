@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
-import { CATEGORIES, FORMATS, LIMITS } from '@library/shared';
+import { CATEGORIES, ERROR_CODES, FORMATS, LIMITS } from '@library/shared';
 import type { BookDto } from '@library/shared';
-import { pageApi } from '../../api/http';
+import { ApiError, pageApi } from '../../api/http';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
@@ -35,6 +35,18 @@ function normalizedSearch(input: URLSearchParams) {
   return params.toString();
 }
 
+function withFilter(
+  params: URLSearchParams,
+  field: (typeof searchFields)[number],
+  value: string,
+) {
+  const next = new URLSearchParams(params);
+  if (value) next.set(field, value);
+  else next.delete(field);
+  if (field !== 'page') next.delete('page');
+  return next;
+}
+
 export function Catalog() {
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
@@ -55,35 +67,27 @@ export function Catalog() {
     placeholderData: keepPreviousData,
   });
 
+  // A bookmarked URL can contain invalid page or limit values with no visible filters.
+  const invalidQuery =
+    books.error instanceof ApiError &&
+    books.error.code === ERROR_CODES.validation;
+
   useEffect(() => {
     const value = draft.value.trim();
     if (value === q) return;
     const timeout = window.setTimeout(() => {
-      setParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (value) next.set('q', value);
-          else next.delete('q');
-          next.delete('page');
-          return next;
-        },
-        { replace: true, preventScrollReset: true },
-      );
+      setParams((prev) => withFilter(prev, 'q', value), {
+        replace: true,
+        preventScrollReset: true,
+      });
     }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timeout);
   }, [draft.value, q, setParams]);
 
-  function change(field: string, value: string) {
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (value) next.set(field, value);
-        else next.delete(field);
-        if (field !== 'page') next.delete('page');
-        return next;
-      },
-      { preventScrollReset: true },
-    );
+  function change(field: (typeof searchFields)[number], value: string) {
+    setParams((prev) => withFilter(prev, field, value), {
+      preventScrollReset: true,
+    });
   }
 
   return (
@@ -144,7 +148,7 @@ export function Catalog() {
                 (books.data.meta.totalItems === 1 ? ' book' : ' books')
               : ''}
         </p>
-        {hasFilters && (
+        {(hasFilters || invalidQuery) && (
           <Button
             variant="secondary"
             onClick={() => {
@@ -158,7 +162,10 @@ export function Catalog() {
       </div>
       {books.isPending && <Loading>Loading books…</Loading>}
       {books.isError && (
-        <ErrorState error={books.error} retry={() => void books.refetch()} />
+        <ErrorState
+          error={books.error}
+          {...(invalidQuery ? {} : { retry: () => void books.refetch() })}
+        />
       )}
       {books.data && !books.data.data.length && (
         <EmptyState

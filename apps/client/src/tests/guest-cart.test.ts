@@ -53,3 +53,28 @@ test('corrupt storage falls back safely and unavailable persistence keeps an in-
     /no longer available/,
   );
 });
+
+test('invalid increments cannot reduce an existing line or change its merge ID', async () => {
+  const store = await import('../storage/guest-cart');
+  store.changeGuestItem({ ...item, quantity: 3 }, 4, 'add');
+  const before = store.guestCartSnapshot();
+  for (const quantity of [0, -1, 1.5]) {
+    expect(() =>
+      store.changeGuestItem({ ...item, quantity }, 4, 'add'),
+    ).toThrow();
+  }
+  expect(store.guestCartSnapshot()).toEqual(before);
+});
+
+test('duplicate formats in persisted guest data are rejected after ID normalization', async () => {
+  window.localStorage.setItem(
+    key,
+    JSON.stringify({
+      version: 1,
+      mergeId: crypto.randomUUID(),
+      items: [item, { ...item, bookId: item.bookId.toUpperCase() }],
+    }),
+  );
+  const store = await import('../storage/guest-cart');
+  expect(store.guestCartSnapshot().items).toEqual([]);
+});

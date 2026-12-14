@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import { issueSession } from './session.service.js';
-import type { loginSchema, registerSchema } from './auth.schema.js';
+import type { loginSchema } from '@library/shared/validation';
+import type { registerSchema } from './auth.schema.js';
 import { ERROR_CODES, ROLES } from '@library/shared';
 import { userDto } from './user.dto.js';
 import type { WithId } from 'mongodb';

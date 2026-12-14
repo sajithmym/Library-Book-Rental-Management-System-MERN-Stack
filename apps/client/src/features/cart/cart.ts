@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import type {
   BookFormat,
   CartDto,
@@ -10,7 +15,9 @@ import { api, ApiError } from '../../api/http';
 import {
   clearMergedGuestCart,
   guestCartSnapshot,
+  GuestCartError,
 } from '../../storage/guest-cart';
+import { uiText } from '../../config/ui.constants';
 import { keys } from '../../config/query-keys';
 
 type MutationInput =
@@ -20,6 +27,41 @@ type MutationInput =
       item: { bookId: string; format: BookFormat };
       version: number;
     };
+
+export function cartErrorMessage(error: unknown) {
+  return error instanceof GuestCartError || error instanceof ApiError
+    ? error.message
+    : uiText.cart.updateFailed;
+}
+
+// A merge or edit can finish after logout or after a more recent cart update.
+export async function cacheCart(
+  client: QueryClient,
+  userId: string | undefined,
+  cart: CartDto,
+) {
+  const currentUser = () =>
+    client.getQueryData<UserDto | null>(keys.session)?.id;
+  if (!userId || currentUser() !== userId) return;
+  const key = keys.cart(userId);
+  await client.cancelQueries({ queryKey: key });
+  if (currentUser() !== userId) return;
+  client.setQueryData<CartDto>(key, (existing) =>
+    existing && existing.version > cart.version ? existing : cart,
+  );
+}
+
+export function canCheckout(
+  saved: CartDto | undefined,
+  hasGuestItems: boolean,
+): boolean {
+  return (
+    !hasGuestItems &&
+    !!saved &&
+    saved.items.length > 0 &&
+    saved.items.every((line) => line.isAvailable)
+  );
+}
 
 export function useCart(userId: string | undefined) {
   return useQuery({
@@ -55,20 +97,7 @@ export function useCartMutation(userId: string | undefined) {
         body: { quantity: input.item.quantity, expectedVersion: input.version },
       });
     },
-    onSuccess: async (cart) => {
-      if (
-        !userId ||
-        client.getQueryData<UserDto | null>(keys.session)?.id !== userId
-      )
-        return;
-      const key = keys.cart(userId);
-      await client.cancelQueries({ queryKey: key });
-      if (client.getQueryData<UserDto | null>(keys.session)?.id !== userId)
-        return;
-      client.setQueryData<CartDto>(key, (existing) =>
-        existing && existing.version > cart.version ? existing : cart,
-      );
-    },
+    onSuccess: (cart) => cacheCart(client, userId, cart),
     onError: (error) => {
       if (
         userId &&

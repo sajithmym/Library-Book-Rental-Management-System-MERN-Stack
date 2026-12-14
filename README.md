@@ -333,6 +333,11 @@ npm run audit:dependencies
 npm test
 ```
 
+Run `npm test` from the project root to build the shared package and run
+the server and UI tests. No database or running dev server is needed for
+these tests. The UI tests cover form errors and keyboard focus, catalog
+filters, guest and saved cart quantities, and checkout retries.
+
 For integration tests, use a MongoDB replica set reserved for testing. The
 suite creates and deletes its own temporary database.
 
@@ -445,15 +450,25 @@ in-flight requests or email delivery to finish. Shutdown deadlines are
 
 ### Project layout
 
-| Folder               | What it contains                                     |
-| -------------------- | ---------------------------------------------------- |
-| `apps/client`        | React, Vite, and Tailwind CSS website                |
-| `apps/server`        | Express API, database migrations, and email worker   |
-| `packages/shared`    | Shared request and response types, enums, and limits |
-| `assets/demo-covers` | Original demo cover images                           |
+| Folder               | What it contains                                              |
+| -------------------- | ------------------------------------------------------------- |
+| `apps/client`        | React, Vite, and Tailwind CSS website                         |
+| `apps/server`        | Express API, database migrations, and email worker            |
+| `packages/shared`    | Shared schemas, request and response types, enums, and limits |
+| `assets/demo-covers` | Original demo cover images                                    |
 
 The lockfile pins React 19.3.1, Vite 8.4.2, Tailwind CSS 4.3.5, Express 5.3.0,
 Mongoose 9.13.4, MongoDB driver 7.9.1, Multer 2.5.0, and Nodemailer 10.6.7.
+
+### Form validation
+
+Edit common account and cart rules in `packages/shared/src/validation.ts`.
+The UI checks input before submitting and shows field errors next to the
+affected controls. The API validates each request again and checks common
+passwords, current stock and cart versions on the server.
+
+When stock drops, a reader can still reduce or remove a saved quantity.
+Checkout stays unavailable until every remaining item is in stock.
 
 ### How rentals and stored data work
 

@@ -4,7 +4,7 @@ import { ERROR_CODES } from '@library/shared';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { AppError } from '../../common/http/errors.js';
-import { idSchema } from '../../common/http/validate.js';
+import { idSchema } from '@library/shared/validation';
 import { models } from '../../config/models.js';
 import { AUTH, MILLISECONDS, SERVER } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';

@@ -1,4 +1,5 @@
 import { ERROR_CODES, LIMITS } from '@library/shared';
+import { idSchema } from '@library/shared/validation';
 import { MongoServerError, ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { AppError } from './errors.js';
@@ -24,17 +25,6 @@ function checkKeys(input: unknown, depth = 0): void {
   }
 }
 
-export function plainText(max: number) {
-  return z
-    .string()
-    .trim()
-    .max(max)
-    .refine(
-      (value) => !/\p{Cc}/u.test(value.replace(/[\n\t\r]/g, '')),
-      MESSAGES.api.invalidText,
-    );
-}
-
 export function validate<T>(schema: z.ZodType<T>, input: unknown): T {
   checkKeys(input);
   const result = schema.safeParse(input);
@@ -43,22 +33,25 @@ export function validate<T>(schema: z.ZodType<T>, input: unknown): T {
     ERROR_CODES.validation,
     result.error.issues.slice(0, HTTP.maxIssues).map((issue) => ({
       field: issue.path.join('.'),
-      message:
-        issue.code === 'unrecognized_keys'
-          ? MESSAGES.api.unknownFields
-          : issue.code === 'custom' ||
-              issue.code === 'too_small' ||
-              issue.code === 'too_big'
-            ? issue.message
-            : MESSAGES.api.invalidField,
+      message: validationMessage(issue),
     })),
   );
 }
 
-export const idSchema = z
-  .string()
-  .regex(/^[a-f0-9]{24}$/i)
-  .toLowerCase();
+// Only schema-authored messages are safe to return. Unknown keys can contain user data.
+function validationMessage(issue: z.core.$ZodIssue): string {
+  switch (issue.code) {
+    case 'unrecognized_keys':
+      return MESSAGES.api.unknownFields;
+    case 'custom':
+    case 'too_small':
+    case 'too_big':
+      return issue.message;
+    default:
+      return MESSAGES.api.invalidField;
+  }
+}
+
 export function objectId(value: unknown): ObjectId {
   const result = idSchema.safeParse(value);
   if (!result.success) throw new AppError(ERROR_CODES.invalidId);

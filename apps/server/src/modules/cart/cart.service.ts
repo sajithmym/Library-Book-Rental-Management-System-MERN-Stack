@@ -1,74 +1,21 @@
 import { createHash } from 'node:crypto';
-import { ERROR_CODES, FORMATS, LIMITS } from '@library/shared';
-import type { BookFormat, CartDto, CartItemInput } from '@library/shared';
+import { ERROR_CODES, LIMITS } from '@library/shared';
+import { cartVersionSchema } from '@library/shared/validation';
+import type { CartDto, CartItemInput } from '@library/shared';
 import { rentalFee, totalFee } from './fees.js';
-import { type ClientSession, ObjectId } from 'mongodb';
+import type { ClientSession, ObjectId } from 'mongodb';
 import { transaction } from '../../common/transaction.js';
-import { z } from 'zod';
+import type { z } from 'zod';
+import { storedLines, lineKey, type mergeSchema } from './cart.schema.js';
 import { AppError } from '../../common/http/errors.js';
-import {
-  duplicateKey,
-  idSchema,
-  objectId,
-} from '../../common/http/validate.js';
+import { duplicateKey, objectId } from '../../common/http/validate.js';
 import { models } from '../../config/models.js';
 import type { CartLine, CartRecord } from '../../config/models.js';
 import { MESSAGES, SERVER } from '../../config/settings.js';
 import type { Settings } from '../../config/settings.js';
 import { coverUrl } from '../books/book.service.js';
 
-export const versionSchema = z
-  .number()
-  .int()
-  .min(0)
-  .max(Number.MAX_SAFE_INTEGER);
-const quantitySchema = z.number().int().min(1).max(LIMITS.quantity);
-const formatSchema = z.enum(FORMATS);
-const itemSchema = z.strictObject({
-  bookId: idSchema,
-  format: formatSchema,
-  quantity: quantitySchema,
-});
-export const addSchema = itemSchema.extend({ expectedVersion: versionSchema });
-export const editSchema = z.strictObject({
-  quantity: quantitySchema,
-  expectedVersion: versionSchema,
-});
-export const removeSchema = z.strictObject({
-  expectedVersion: z
-    .string()
-    .regex(/^(0|[1-9][0-9]*)$/)
-    .transform(Number)
-    .pipe(versionSchema),
-});
-export const lineSchema = z.strictObject({
-  bookId: idSchema,
-  format: formatSchema,
-});
-export const mergeSchema = z.strictObject({
-  mergeId: z.uuid(),
-  items: z
-    .array(itemSchema)
-    .min(1)
-    .max(LIMITS.cartLines)
-    .refine(
-      (items) => new Set(items.map(lineKey)).size === items.length,
-      MESSAGES.api.cartDuplicates,
-    ),
-});
 type LineKey = Pick<CartItemInput, 'bookId' | 'format'>;
-export function lineKey(item: {
-  bookId: string | ObjectId;
-  format: BookFormat;
-}): string {
-  return item.bookId.toString() + ':' + item.format;
-}
-
-const storedLines = z
-  .array(itemSchema.extend({ bookId: z.instanceof(ObjectId) }))
-  .max(LIMITS.cartLines)
-  .refine((items) => new Set(items.map(lineKey)).size === items.length);
-
 type CartSnapshot = Pick<CartRecord, 'userId' | 'version' | 'items'>;
 
 export async function getCart(
@@ -81,7 +28,7 @@ export async function getCart(
   );
   if (
     cart &&
-    (!versionSchema.safeParse(cart.version).success ||
+    (!cartVersionSchema.safeParse(cart.version).success ||
       !storedLines.safeParse(cart.items).success)
   )
     throw new AppError(ERROR_CODES.internalError);
@@ -89,21 +36,27 @@ export async function getCart(
   return cart ?? { userId, version: 0, items: [] };
 }
 
+// A cart may contain multiple formats of the same book. Fetch each title once.
+async function booksById(items: CartLine[], session?: ClientSession) {
+  const ids = new Map(
+    items.map((item) => [item.bookId.toHexString(), item.bookId]),
+  );
+  const books = ids.size
+    ? await models()
+        .books.find(
+          { _id: { $in: [...ids.values()] } },
+          session ? { session } : {},
+        )
+        .toArray()
+    : [];
+  return new Map(books.map((book) => [book._id.toHexString(), book]));
+}
+
 export async function cartDto(
   cart: CartSnapshot,
   settings: Settings,
 ): Promise<CartDto> {
-  const ids = [
-    ...new Map(
-      cart.items.map((item) => [item.bookId.toHexString(), item.bookId]),
-    ).values(),
-  ];
-  const books = ids.length
-    ? await models()
-        .books.find({ _id: { $in: ids } })
-        .toArray()
-    : [];
-  const byId = new Map(books.map((book) => [book._id.toHexString(), book]));
+  const byId = await booksById(cart.items);
   const items = cart.items.map((item) => {
     const bookId = item.bookId.toHexString();
     const book = byId.get(bookId);
@@ -147,13 +100,7 @@ async function validateStock(
   field: (index: number) => string,
   session?: ClientSession,
 ) {
-  const books = await models()
-    .books.find(
-      { _id: { $in: items.map((item) => item.bookId) } },
-      session ? { session } : {},
-    )
-    .toArray();
-  const byId = new Map(books.map((book) => [book._id.toHexString(), book]));
+  const byId = await booksById(items, session);
   for (const [index, item] of items.entries()) {
     assertQuantity(item.quantity);
     const available =
@@ -207,19 +154,23 @@ export async function changeCart(
   const cart = await getCart(userId);
   if (expectedVersion !== cart.version)
     throw new AppError(ERROR_CODES.cartChanged);
-  const current = cart.items.find((item) => lineKey(item) === lineKey(key));
+  const target = lineKey(key);
+  const index = cart.items.findIndex((item) => lineKey(item) === target);
+  const current = cart.items[index];
   if (!current && action.type !== 'add')
     throw new AppError(ERROR_CODES.cartItemNotFound);
-  const items = cart.items.filter((item) => lineKey(item) !== lineKey(key));
-  if (action.type !== 'remove') {
+  const items = [...cart.items];
+  if (action.type === 'remove') items.splice(index, 1);
+  else {
     const quantity =
       action.type === 'add'
         ? (current?.quantity ?? 0) + action.quantity
         : action.quantity;
     const line = { bookId: objectId(key.bookId), format: key.format, quantity };
+    // Stock can drop after a book is added. Readers must still be able to reduce a stale line.
     if (quantity > (current?.quantity ?? 0))
       await validateStock([line], () => 'quantity');
-    if (current) items.splice(cart.items.indexOf(current), 0, line);
+    if (current) items[index] = line;
     else items.push(line);
   }
   try {
@@ -236,6 +187,7 @@ export async function mergeCart(
 ) {
   const { receipts } = models();
   const { mergeId } = input;
+  // A retry may list the same guest items in a different order.
   const normalized = input.items.toSorted((a, b) =>
     lineKey(a).localeCompare(lineKey(b)),
   );

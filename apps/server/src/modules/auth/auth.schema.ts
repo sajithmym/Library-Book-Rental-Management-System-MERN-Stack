@@ -1,25 +1,7 @@
 import { dictionary } from '@zxcvbn-ts/language-common';
-import {
-  LIMITS,
-  meetsPasswordMinimum,
-  PASSWORD_MESSAGES,
-} from '@library/shared';
-import { z } from 'zod';
+import { LIMITS } from '@library/shared';
+import { registrationSchema } from '@library/shared/validation';
 import { AUTH, MESSAGES } from '../../config/settings.js';
-import { plainText } from '../../common/http/validate.js';
-
-export const emailSchema = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .pipe(z.email().max(LIMITS.email));
-const password = z
-  .string()
-  .min(1, PASSWORD_MESSAGES.required)
-  .refine(
-    (value) => Buffer.byteLength(value) <= LIMITS.passwordBytes,
-    PASSWORD_MESSAGES.maximum,
-  );
 
 // Compare whole candidates and predictable variants locally. Never modify the secret used by bcrypt.
 const common = new Set([
@@ -45,11 +27,10 @@ function isCommon(value: string) {
   );
 }
 
-// Existing hashes may predate the current registration policy.
-export const loginSchema = z.strictObject({ email: emailSchema, password });
-export const registerSchema = loginSchema.extend({
-  name: plainText(LIMITS.name).min(AUTH.minimumNameCharacters),
-  password: password
-    .refine(meetsPasswordMinimum, PASSWORD_MESSAGES.minimum)
-    .refine((value) => !isCommon(value), MESSAGES.api.commonPassword),
+// Keep the password dictionary on the server and out of the client bundle.
+export const registerSchema = registrationSchema.extend({
+  password: registrationSchema.shape.password.refine(
+    (value) => !isCommon(value),
+    MESSAGES.api.commonPassword,
+  ),
 });
