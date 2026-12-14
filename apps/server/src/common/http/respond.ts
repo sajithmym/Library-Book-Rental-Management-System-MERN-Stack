@@ -4,6 +4,7 @@ import type { Response } from 'express';
 export function sendSuccess<T>(
   response: Response<SuccessResponse<T>>,
   data: T,
+  status = 200,
 ): void {
-  response.json({ success: true, data });
+  response.status(status).json({ success: true, data });
 }

@@ -48,21 +48,32 @@ test('renders a native button and blocks interaction while loading', () => {
 });
 
 test('shows the catalog empty state alongside the real health contract', async () => {
-  const fetchMock = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(readyResponse());
+  const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+    if (input === HEALTH_ENDPOINT) return readyResponse();
+    if (String(input).endsWith('/auth/me'))
+      return Response.json(
+        {
+          success: false,
+          error: { code: ERROR_CODES.authRequired, message: 'Please log in.' },
+        },
+        { status: 401 },
+      );
+    return Response.json({
+      success: true,
+      data: [],
+      meta: { page: 1, limit: 10, totalItems: 0, totalPages: 0 },
+    });
+  });
   vi.stubGlobal('fetch', fetchMock);
   render(<App />);
 
   const catalog = screen.getByRole('region', { name: uiText.catalog.title });
   expect(
-    within(catalog).getByRole('heading', { name: uiText.catalog.emptyTitle }),
+    await within(catalog).findByRole('heading', {
+      name: 'The catalog is empty',
+    }),
   ).toBeTruthy();
-  expect(within(catalog).getByText(uiText.catalog.emptyDetail)).toBeTruthy();
-  expect(
-    (await within(screen.getByRole('status')).findByText(states.ready.label))
-      .textContent,
-  ).toBe(states.ready.label);
+  expect(await screen.findByText(states.ready.label)).toBeTruthy();
   expect(fetchMock).toHaveBeenCalledWith(
     HEALTH_ENDPOINT,
     expect.objectContaining({ headers: { Accept: 'application/json' } }),

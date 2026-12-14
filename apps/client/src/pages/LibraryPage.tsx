@@ -1,10 +1,9 @@
 import libraryStillLife from '../assets/library-still-life.webp';
 import { Container } from '../components/layout/Container';
-import { BookMark } from '../components/ui/BookMark';
 import { buttonStyles } from '../components/ui/button.styles';
-import { EmptyState } from '../components/ui/EmptyState';
 import { site } from '../config/site';
 import { uiText } from '../config/ui.constants';
+import { Catalog } from '../features/books/Catalog';
 import { ServiceStatus } from '../features/health/ServiceStatus';
 
 export function LibraryPage() {
@@ -63,11 +62,7 @@ export function LibraryPage() {
           >
             {uiText.catalog.title}
           </h2>
-          <EmptyState
-            title={uiText.catalog.emptyTitle}
-            description={uiText.catalog.emptyDetail}
-            icon={<BookMark />}
-          />
+          <Catalog />
         </section>
         <ServiceStatus />
       </Container>

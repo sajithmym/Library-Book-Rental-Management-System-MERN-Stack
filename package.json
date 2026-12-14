@@ -22,7 +22,13 @@
     "lint": "eslint .",
     "format:check": "prettier --check .",
     "typecheck": "npm run build:shared && npm run typecheck -w @library/server -w @library/client",
-    "test": "npm run build:shared && npm test -w @library/server -w @library/client"
+    "test": "npm run build:shared && npm test -w @library/server -w @library/client",
+    "dev:worker": "npm run dev:worker -w @library/server",
+    "start:worker": "npm run start:worker -w @library/server",
+    "seed:admin": "npm run seed:admin -w @library/server",
+    "seed:books": "npm run seed:books -w @library/server",
+    "audit:covers": "npm run audit:covers -w @library/server --",
+    "test:integration": "npm run build:shared && npm run test:integration -w @library/server"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

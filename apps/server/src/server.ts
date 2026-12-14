@@ -3,6 +3,8 @@ import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { createApp } from './app.js';
 import { checkDatabase, closeDatabase, connectDatabase } from './config/db.js';
+import { ensureIndexes } from './config/models.js';
+import { loadSettings } from './config/settings.js';
 import { loadRuntimeConfig } from './config/env.js';
 
 const SHUTDOWN_TIMEOUT_MS = 8_000;
@@ -50,16 +52,18 @@ async function disconnectSafely(): Promise<void> {
 
 async function start(): Promise<void> {
   const config = loadRuntimeConfig();
+  const settings = loadSettings();
 
   try {
     await connectDatabase(config.MONGODB_URI);
+    await ensureIndexes();
   } catch {
     throw new Error(
       'MongoDB startup failed. Check connection settings and replica-set readiness.',
     );
   }
 
-  const server = createServer(createApp(checkDatabase));
+  const server = createServer(createApp(checkDatabase, settings));
 
   try {
     server.listen(config.PORT, config.API_HOST);

@@ -30,7 +30,7 @@ export async function closeDatabase(): Promise<void> {
   await mongoose.disconnect();
 }
 
-function getConnectedDatabase() {
+export function getConnectedDatabase() {
   const { db, readyState } = mongoose.connection;
 
   if (readyState !== mongoose.ConnectionStates.connected || !db) {
