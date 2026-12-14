@@ -1,202 +1,400 @@
 # Library & Book Rental Management System
 
-A MERN application for browsing books, building a rental cart, placing a mock
-checkout, and reviewing rental history. The frontend uses React and Tailwind CSS
-v4. The API uses Express, Zod, Mongoose-managed MongoDB connections and typed
-MongoDB collections, Multer and GridFS for covers, bcrypt and JWTs for sessions,
-and Nodemailer for rental confirmations.
+Browse the catalog, rent books in a demo checkout, and view your rental
+history. Confirmation emails go to a local inbox called Mailpit.
 
-The lockfile pins React 19.3.1, Vite 8.4.2, Tailwind CSS 4.3.5, Express 5.3.0,
-Mongoose 9.13.4, MongoDB driver 7.9.1, Multer 2.5.0, and Nodemailer 10.6.7.
+## Quick start
 
-## Run locally
+Use these steps on Windows, macOS, or Linux. Run project commands from the
+folder that contains `package.json` and `compose.yaml`.
 
-Use Node.js 26 LTS, npm, and Docker Compose. Start from the repository root.
+### 1. Install the tools and open the project
 
-```bash
-nvm install
-nvm use
+- Git. [Install Git](https://git-scm.com/install/)
+- Node.js **26.15.0 LTS**, which includes npm. [Download Node.js](https://nodejs.org/en/download)
+- Docker Desktop, or Docker Engine with the Compose plugin on Linux.
+  [Install Docker Compose](https://docs.docker.com/compose/install/)
+
+Start Docker. If you need to download the project, open a terminal and run
+these two commands.
+
+```sh
+git clone https://github.com/sajithmym/Library-Book-Rental-Management-System-MERN-Stack.git
+cd Library-Book-Rental-Management-System-MERN-Stack
+```
+
+From the project folder, install the dependencies.
+
+```sh
 npm ci
-test -e .env || (umask 077 && cp .env.example .env)
+```
+
+### 2. Create your local settings file
+
+Run the command for your terminal. It copies the starter settings and keeps
+your current `.env` if it already exists.
+
+**Windows PowerShell**
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+**macOS or Linux**
+
+```sh
+test -f .env || (umask 077 && cp .env.example .env)
+```
+
+The starter settings work for the Docker setup below. Keep `.env` private.
+
+### 3. Start MongoDB and create the library database
+
+Run these commands in order.
+
+```sh
 docker compose up -d --wait mongo mailpit
 docker compose run --rm mongo-init
 npm run db:migrate
+```
+
+Docker starts MongoDB and the local inbox. `mongo-init` configures MongoDB
+for checkout transactions. The last command creates the `library` database
+with the collections and indexes the app needs. On a fresh setup, expect to
+see `Applied 001-library-collections`.
+
+If you already run MongoDB, follow the [existing MongoDB setup](#use-an-existing-mongodb-service)
+instead of starting the MongoDB container.
+
+### 4. Open the website
+
+In your first terminal, run this command and leave it running.
+
+```sh
 npm run dev
 ```
 
-In a second terminal, run `npm run dev:worker`. Open
-[the library](http://127.0.0.1:5173), [API readiness](http://127.0.0.1:5173/api/v1/health),
-and [the local mail inbox](http://127.0.0.1:8025).
+Open [the library](http://127.0.0.1:5173). Use this exact address so it matches
+`APP_ORIGIN` in `.env`. You can also open the [API health check](http://127.0.0.1:5173/api/v1/health)
+and look for `"status": "ready"`.
 
-Use the exact browser origin in `APP_ORIGIN`, including its hostname and
-port. The example uses `127.0.0.1`. Open a new shell or restart the API and
-worker after changing settings. A local MongoDB replica set and SMTP capture
-service can also be supplied independently of Docker. If the project already
-has a native MongoDB service configured in its private `.env`, start that
-service and skip the Compose MongoDB commands. Start a local SMTP capture
-service separately before testing email.
+### 5. Add demo books and try a rental
 
-## Database migrations
+The catalog starts empty. To add 20 demo books, edit the two lines in `.env`
+and replace the password placeholder with a password of at least eight characters.
 
-Run `npm run db:status` to inspect the migration ledger and `npm run db:migrate`
-to apply pending versions to the database named in `MONGODB_URI`. The API and
-worker require the current migration history before startup. Use one
-migration process before starting workers or rolling out a new API version.
+```dotenv
+SEED_ADMIN_EMAIL=librarian@example.test
+SEED_ADMIN_PASSWORD=replace-with-your-own-password
+```
 
-The initial migration creates the application collections, required unique
-and lookup indexes, and the standard GridFS indexes. It adopts matching existing
-indexes and preserves library records. It records completion in
-`schemaMigrations` only after all index builds succeed. If an index build fails,
-resolve the reported conflict and rerun the migration. Existing indexes are reused.
+Open a second terminal in the project folder. Keep the first terminal
+running, then run the two seed commands in the second.
 
-### Demo catalog
-
-Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in the local `.env`, then
-run the seed commands with the API running.
-
-```bash
+```sh
 npm run seed:admin
 npm run seed:books
 ```
 
-The seed creates a development librarian and uploads 20 original covers through
-the authenticated multipart API. Running the book seed again skips existing
-seed keys without resetting stock. Create a separate reader using the Register
-screen to test rentals. A librarian can use the same public rental workflow.
+For confirmation emails, start the worker in that same second terminal
+and leave it running.
 
-## Configuration
+```sh
+npm run dev:worker
+```
 
-| Setting                                                                        | Purpose                                                                                                                                                          |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MONGODB_URI`                                                                  | A MongoDB replica-set or sharded-cluster URI. The local Compose setup uses a direct connection to its published single-node replica set.                         |
-| `API_HOST`, `PORT`, `APP_ORIGIN`                                               | API bind address, proxy destination port and exact browser origin for change requests.                                                                           |
-| `JWT_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_TTL_SECONDS`                  | Session signing and validation. Generate at least 32 random bytes, for example with `openssl rand -hex 32`. A local process-generated secret is used if omitted. |
-| `BCRYPT_ROUNDS`                                                                | Password hashing cost. Default 12.                                                                                                                               |
-| `RENTAL_DAYS`, `RENTAL_FEE_MINOR`, `CURRENCY`                                  | Server-authoritative rental duration and fee. Defaults are 14 days and LKR 100.00 per copy. Fees are stored in the configured currency’s minor unit.             |
-| `MAX_COVER_BYTES`                                                              | Maximum encoded book cover upload size. Default 5 MiB.                                                                                                           |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Mail transport. Local Mailpit uses port 1025. Production requires authenticated TLS and verified certificates.                                                   |
-| `EMAIL_POLL_MS`                                                                | Poll interval for the worker. Default two seconds.                                                                                                               |
-| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`                                      | Local seeding only. Keep these values private.                                                                                                                   |
+1. Refresh the library. Select **Log in**, then **Create an account**.
+   Use a different email from the demo librarian account.
+2. Open a book, choose an available format, and select **Add to cart**.
+3. In your cart, select **Review checkout**, then **Confirm rental**.
+4. Open **My rentals** to see the order. Find the confirmation in [Mailpit](http://127.0.0.1:8025).
 
-Server defaults, request limits and timeouts, route segments, and public error
-messages are defined in `apps/server/src/config/settings.ts`. Set
-environment-specific values and secrets through the environment or the ignored
-root `.env` file. Shared reader rules, enums, and API types live in `packages/shared`.
+You can rerun the seed commands with the same librarian credentials. Existing
+demo books and their stock are preserved.
 
-For production, run `NODE_ENV=production npm run build`, serve `apps/client/dist` over HTTPS
-with an SPA history fallback, and proxy `/api/v1` to the same-origin API.
-Apply migrations with `node apps/server/dist/migrations/cli.js apply` before
-starting `npm run start:api` and `npm run start:worker` as separate processes.
-Provide production variables through the supervisor, including
-`NODE_ENV=production`, an HTTPS origin, a generated JWT secret and SMTP
-credentials. Configure a protected database and upstream upload limits.
-The current rate limits are per API instance. Use a shared limiter before
-running multiple API instances behind one public endpoint.
+## Stop and reopen the app
 
-## API
+Press `Ctrl+C` in each app terminal. Stop the Docker services and keep your
+library data with this command. [Docker stop reference](https://docs.docker.com/reference/cli/docker/compose/stop/)
 
-All paths below are relative to `/api/v1`. Send the configured `Origin` on
-change requests. Authentication uses the `library_session` HTTP-only cookie.
-JSON successes return `{ "success": true, "data": ... }`. Lists also include
-`meta` with page, limit, totalItems and totalPages. Errors return
-`{ "success": false, "error": { "code": "...", "message": "...", "requestId": "..." } }`,
-with optional field details and an `X-Request-Id` response header.
+```sh
+docker compose stop mongo mailpit
+```
 
-Use the request ID to match an API error with server diagnostics. Invalid input
-can include a specific field and how to correct it. Malformed multipart uploads
-return `400`, oversized requests return `413`, and unsupported content returns
-`415`. A `429` includes a `Retry-After` interval. Database outages return `503`
-with a retry message. Server diagnostics record the route and error code and
-omit request bodies, query values, cookies, and raw database errors.
+Next time, repeat steps 3 and 4. Start the email worker again if you want
+confirmations. Run `npm ci` again when `package-lock.json` changes.
 
-| Method and route                             | Access           | Input                                                             |
-| -------------------------------------------- | ---------------- | ----------------------------------------------------------------- |
-| GET `/health`                                | Public           | Database readiness                                                |
-| POST `/auth/register`, `/auth/login`         | Public           | Registration adds name to email and password                      |
-| GET `/auth/me`, POST `/auth/logout`          | Session on `/me` | Cookie                                                            |
-| GET `/books`                                 | Public           | `q`, `category`, `format`, `availability`, `page`, `limit`        |
-| GET `/books/:bookId`, `/books/:bookId/cover` | Public           | Details and binary GridFS cover                                   |
-| POST `/books`, PUT `/books/:bookId/cover`    | Librarian        | Multipart `cover` and JSON `book` on creation                     |
-| GET `/cart`                                  | Reader           | Current cart and version                                          |
-| POST `/cart/items`                           | Reader           | Book ID, format, quantity and expected version                    |
-| PATCH, DELETE `/cart/items/:bookId/:format`  | Reader           | Quantity and expected version for PATCH, version query for DELETE |
-| POST `/cart/merge`                           | Reader           | Guest merge UUID and items                                        |
-| POST `/orders/checkout`                      | Reader           | Cart version and UUID `Idempotency-Key` header                    |
-| GET `/orders`, `/orders/:orderId`            | Reader           | Owned rentals and email status                                    |
+## Troubleshooting
 
-Use this example after replacing the placeholder password and book ID.
+- **A command is missing.** Open a new terminal after installing the tools.
+  Check `node --version`, `npm --version`, and `docker compose version`.
+- **Docker cannot connect.** Start Docker, then rerun step 3. Use
+  `docker compose ps` to see the service status.
+- **Port 27017 is already in use.** Follow the existing MongoDB setup below if
+  you have a replica set running. Otherwise, free the port before starting
+  the MongoDB container.
+- **Database migrations are pending.** Run `npm run db:migrate`, then start the
+  app and worker. Use `npm run db:status` to check for any `Pending` entries.
+- **Registration or checkout says the request is forbidden.** Use
+  `http://127.0.0.1:5173` in your browser, or set `APP_ORIGIN` to match the
+  exact browser address. Restart the app after changing `.env`.
+- **The catalog is empty.** Run both seed commands from step 5 while the API
+  is running, then refresh the page.
+- **The rental is saved but no email appears.** Check the worker terminal and
+  open the Mailpit inbox. Restart the worker after changing SMTP settings.
+
+### Use an existing MongoDB service
+
+Start your MongoDB service and set `MONGODB_URI` in `.env` to its connection
+string, including the database name. The connection must be to a writable
+replica set or a sharded cluster for checkout transactions.
+
+Start Mailpit on its own if you want to view local confirmation emails.
+
+```sh
+docker compose up -d --wait mailpit
+```
+
+Create or update the database, then continue from step 4.
+
+```sh
+npm run db:migrate
+npm run db:status
+```
+
+If you already use a local SMTP service, set `SMTP_HOST` and `SMTP_PORT` for
+that service before starting the worker.
+
+## Developer reference
+
+<details>
+<summary>Settings and database migrations</summary>
+
+### Database migrations
+
+Run `npm run db:migrate` after pulling changes that add a migration. Use
+`npm run db:status` to see applied and pending versions. The API and worker
+check for pending migrations on startup.
+
+The first migration creates the application collections, lookup indexes,
+unique indexes, and GridFS indexes for book covers. It reuses matching indexes
+and preserves existing records. After fixing an index conflict, rerun the
+migration. Successful migrations are recorded in `schemaMigrations`.
+
+### Local settings
+
+| Setting                                                                        | What it controls                                                                                                       |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `MONGODB_URI`                                                                  | The MongoDB connection and database name.                                                                              |
+| `API_HOST`, `PORT`, `APP_ORIGIN`                                               | The API address and port, and the exact website origin allowed to send writes. The default API port is `4000`.         |
+| `JWT_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_TTL_SECONDS`                  | Session signing, validation, and expiration.                                                                           |
+| `BCRYPT_ROUNDS`                                                                | Password hashing cost. Default `12`.                                                                                   |
+| `RENTAL_DAYS`, `RENTAL_FEE_MINOR`, `CURRENCY`                                  | Rental duration, fee per copy in minor currency units, and currency. The defaults are 14 days and LKR 100.00 per copy. |
+| `MAX_COVER_BYTES`                                                              | Maximum cover upload size. Default 5 MiB.                                                                              |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Outgoing mail settings. Mailpit receives SMTP on port `1025` and serves its inbox on port `8025`.                      |
+| `EMAIL_POLL_MS`                                                                | How often the worker checks for email jobs. Default 2 seconds.                                                         |
+| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`                                      | Credentials used only by the local demo seed scripts.                                                                  |
+
+The API generates a fresh signing secret on startup when `JWT_SECRET` is
+unset. To keep sessions valid across API restarts, generate a secret and
+paste the output into `.env` as the value of `JWT_SECRET`.
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+Restart the API and worker after changing their settings. Server defaults,
+limits, routes, and messages are defined in [settings.ts](apps/server/src/config/settings.ts).
+
+</details>
+
+<details>
+<summary>API endpoints and curl examples</summary>
+
+### API responses
+
+All routes below use the `/api/v1` prefix. For writes, send the exact
+`APP_ORIGIN` value in the `Origin` header. Login and registration return a
+`library_session` cookie. Save it for calls that require an account.
+
+JSON successes include `success: true` and `data`. Lists also return `meta`
+(page, limit, total items, and total pages). Errors include `success: false`
+and an `error` with `code`, `message`, and `requestId`. Validation errors can
+include field details. Use the request ID in the response or `X-Request-Id`
+header to match server logs.
+
+For example, the health endpoint can return
+`{"success":true,"data":{"status":"ready"}}`. A database outage returns
+`503` with `SERVICE_UNAVAILABLE` and a request ID. Oversized uploads return
+`413`, unsupported content returns `415`, and a rate limit returns `429`
+with a `Retry-After` header.
+
+| Method and path                      | Access    | Inputs or result                                                                         |
+| ------------------------------------ | --------- | ---------------------------------------------------------------------------------------- |
+| GET `/health`                        | Anyone    | Database readiness                                                                       |
+| POST `/auth/register`                | Anyone    | Name, email, password                                                                    |
+| POST `/auth/login`                   | Anyone    | Email, password                                                                          |
+| GET `/auth/me`                       | Signed in | Current account                                                                          |
+| POST `/auth/logout`                  | Anyone    | Clears the session cookie                                                                |
+| GET `/books`                         | Anyone    | Search `q`, filters `category`, `format`, `availability`, and pagination `page`, `limit` |
+| GET `/books/:bookId`                 | Anyone    | Book details                                                                             |
+| GET `/books/:bookId/cover`           | Anyone    | Cover image                                                                              |
+| POST `/books`                        | Librarian | Multipart `cover` file and `book` JSON                                                   |
+| PUT `/books/:bookId/cover`           | Librarian | Multipart `cover` file                                                                   |
+| GET `/cart`                          | Signed in | Cart contents and version                                                                |
+| POST `/cart/items`                   | Signed in | Book ID, format, quantity, expected version                                              |
+| PATCH `/cart/items/:bookId/:format`  | Signed in | Quantity and expected version                                                            |
+| DELETE `/cart/items/:bookId/:format` | Signed in | Expected version as a query parameter                                                    |
+| POST `/cart/merge`                   | Signed in | Guest merge UUID and items                                                               |
+| POST `/orders/checkout`              | Signed in | Cart version and UUID in the `Idempotency-Key` header                                    |
+| GET `/orders`, `/orders/:orderId`    | Signed in | Your rental history and email status                                                     |
+
+### Reader example
+
+Run these examples in Bash or Git Bash with the local API running. Use a
+reader account created in the website. Replace the email and password below,
+then run the commands to save the login cookie and find a demo book.
 
 ```bash
 origin=http://127.0.0.1:5173
 api=http://127.0.0.1:4000/api/v1
 jar=$(mktemp)
+
 curl -fsS -c "$jar" -H "Origin: $origin" -H 'Content-Type: application/json' \
   -d '{"email":"reader@example.test","password":"replace-with-reader-password"}' "$api/auth/login"
+
 curl -fsS "$api/books?q=clock&category=Fiction&format=Hardcover&availability=available"
 curl -fsS -b "$jar" "$api/cart"
-# Replace expectedVersion with the current cart version.
+```
+
+Copy the book's `id` and the current cart's `data.version` into the next
+block. A new cart starts at version `0`. The example book uses `Hardcover`.
+
+```bash
+book_id='paste-book-id-here'
+expected_version=0
+
 curl -fsS -b "$jar" -H "Origin: $origin" -H 'Content-Type: application/json' \
-  -d '{"bookId":"000000000000000000000001","format":"Hardcover","quantity":1,"expectedVersion":0}' "$api/cart/items"
-key=$(node -p 'crypto.randomUUID()')
-# Replace cartVersion with the version returned by the last cart request.
+  -d "{\"bookId\":\"$book_id\",\"format\":\"Hardcover\",\"quantity\":1,\"expectedVersion\":$expected_version}" \
+  "$api/cart/items"
+```
+
+Use the `data.version` returned by the add request as `cart_version`. If you
+lose the response, run only the checkout `curl` command again in the same
+terminal so it uses the original key and cart version.
+
+```bash
+cart_version=1
+key=$(node -p "require('node:crypto').randomUUID()")
+
 curl -fsS -b "$jar" -H "Origin: $origin" -H 'Content-Type: application/json' \
-  -H "Idempotency-Key: $key" -d '{"cartVersion":1}' "$api/orders/checkout"
+  -H "Idempotency-Key: $key" -d "{\"cartVersion\":$cart_version}" "$api/orders/checkout"
+
 curl -fsS -b "$jar" "$api/orders"
+```
+
+Run `rm "$jar"` when you have finished testing the reader account.
+
+### Librarian cover upload example
+
+Run this example from the project folder. Use the librarian email and password
+from your local `.env` when replacing the example login values.
+
+```bash
+origin=http://127.0.0.1:5173
+api=http://127.0.0.1:4000/api/v1
+jar=$(mktemp)
+
+curl -fsS -c "$jar" -H "Origin: $origin" -H 'Content-Type: application/json' \
+  -d '{"email":"librarian@example.test","password":"replace-with-librarian-password"}' "$api/auth/login"
+
+curl -fsS -b "$jar" -H "Origin: $origin" \
+  -F 'cover=@assets/demo-covers/demo-01.webp' \
+  -F 'book={"title":"Example","author":"Reader","description":"Demo","category":"Fiction","formats":[{"format":"Paperback","totalCopies":1}]}' \
+  "$api/books"
+
 rm "$jar"
 ```
 
-For a librarian upload, use that account's cookie, then send
-`curl -F 'cover=@assets/demo-covers/demo-01.webp' -F 'book={"title":"Example","author":"Reader","description":"Demo","category":"Fiction","formats":[{"format":"Paperback","totalCopies":1}]}'`
-with `-b "$jar" -H "Origin: $origin" "$api/books"`.
+</details>
 
-## Data integrity and scope
+<details>
+<summary>Tests, production build, and project layout</summary>
 
-- Catalog listing limits and escapes literal searches. Format and availability
-  must match the same copy variant. Offset pagination can shift as books change.
-- Guest carts are device-local. Authenticated carts are versioned per user.
-  A new cart reads as empty at version zero and is persisted on its first
-  successful write. Guest merge stores a receipt and applies the affected items atomically.
-  Cross-tab guest cart edits can still be last-write-wins.
-- Checkout writes stock, order, cart and one email job in a single MongoDB
-  transaction. A same-key retry returns the original order, including after the
-  cart is cleared. It charges no payment.
-- The mail worker claims jobs with leases and bounded backoff. SMTP acceptance
-  can precede an interrupted status update, so duplicates remain possible.
-  The application reports SMTP acceptance, not delivery to an inbox.
-  An SMTP permanent recipient rejection stops retries for that job. Transport,
-  server, and SMTP authentication errors retry up to the configured attempt limit.
-- Logout clears the cookie. A copied valid JWT stays usable until its TTL
-  expires. Production deployments require HTTPS.
-- `npm run audit:covers` previews stale GridFS files and incomplete chunks older
-  than 24 hours. The optional `-- --delete` action rechecks references before
-  cleanup. Run cleanup only under your database's normal maintenance controls.
+### Checks
 
-## Verification and project structure
-
-```bash
+```sh
 npm run format:check
 npm run lint
 npm run typecheck
 npm test
-npm run build
-# Run against a replica set reserved for testing. This suite creates and
-# removes its own randomly named database.
+```
+
+For integration tests, use a MongoDB replica set reserved for testing. The
+suite creates and deletes its own temporary database.
+
+**macOS or Linux**
+
+```sh
 TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true' npm run test:integration
 ```
 
-The browser uses React Router, TanStack Query, React Hook Form, Zod and Tailwind
-CSS. UI components, domain pages and shared theme tokens live in
-`apps/client/src`. API routers, validated service logic and the email worker
-live in `apps/server/src`. Shared DTOs, enums and limits live in
-`packages/shared`, and the original demo covers live in `assets/demo-covers`.
+**Windows PowerShell**
 
-To verify the assignment, seed the catalog, combine a search with format and
-availability filters, add a book while logged out, register and merge the
-guest cart, and confirm a rental. Check that history contains the order and
-that the local mail inbox contains the same title, format, quantity, fee,
-rental date and due date. The default server tests cover request diagnostics,
-validation, readiness, and rate limiting. The replica-set integration suite
-covers authentication and roles, cover uploads and replacement, same-variant
-search, cart edits and conflicts, merge replay, checkout contention and rollback,
-and email retries and leases. Migration tests cover a fresh database, existing
-indexes, repeat runs, safe resumption after a conflict, and mismatched histories.
+```powershell
+$env:TEST_MONGODB_URI = 'mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true'
+npm run test:integration
+```
+
+Replace the example URI with your test replica set if it uses a different
+address. The integration suite covers migrations, authentication, uploads,
+cart conflicts, checkout rollback and retries, and email jobs.
+
+### Production setup
+
+1. Build by running `NODE_ENV=production npm run build` in Bash.
+2. Set the server's production environment variables, including
+   `NODE_ENV=production`, an HTTPS `APP_ORIGIN`, a generated `JWT_SECRET`,
+   a protected MongoDB connection, and authenticated TLS SMTP settings.
+3. Apply migrations with `node apps/server/dist/migrations/cli.js apply`, then
+   start the API and worker separately with `npm run start:api` and
+   `npm run start:worker`.
+4. Serve `apps/client/dist` over HTTPS. Send paths such as `/books/123` to
+   `index.html` so direct links work, and forward `/api/v1` to the API
+   under the same public origin.
+
+The API rate limiter is per process. Coordinate rate limiting across instances
+if you run multiple API processes behind one public endpoint.
+
+### Project layout
+
+| Folder               | What it contains                                     |
+| -------------------- | ---------------------------------------------------- |
+| `apps/client`        | React, Vite, and Tailwind CSS website                |
+| `apps/server`        | Express API, database migrations, and email worker   |
+| `packages/shared`    | Shared request and response types, enums, and limits |
+| `assets/demo-covers` | Original demo cover images                           |
+
+The lockfile pins React 19.3.1, Vite 8.4.2, Tailwind CSS 4.3.5, Express 5.3.0,
+Mongoose 9.13.4, MongoDB driver 7.9.1, Multer 2.5.0, and Nodemailer 10.6.7.
+
+### How rentals and stored data work
+
+- Guest carts are stored on the device. Signed-in carts are saved per account
+  and have a version so the API can detect concurrent edits. Signing in
+  merges the guest cart in one transaction. Repeating the same merge request
+  leaves the quantities as they are.
+- Catalog filters match the selected format and its availability on the same
+  book variant. Page contents can shift when books are added or removed.
+- Checkout saves the order, adjusts stock, clears the cart, and queues one
+  email in a MongoDB transaction. Retrying with the same key and cart version
+  returns the original order. Checkout charges no payment.
+- The email worker retries temporary failures and stops on permanent recipient
+  rejection or at its attempt limit. Sent status means the SMTP server accepted
+  the email. An interrupted status update can still cause a duplicate email.
+- Logout clears the browser session cookie. An existing session token is valid
+  until its configured expiration.
+- `npm run audit:covers` previews stale GridFS files and incomplete chunks over
+  24 hours old. Adding `-- --delete` enables cleanup after a reference check.
+
+</details>
