@@ -1,8 +1,8 @@
 # Library & Book Rental Management System
 
 Browse the catalog, rent books in a demo checkout, and view your rental
-history. Confirmations go to Mailpit by default. You can also
-[send through a private SMTP server or Gmail](#choose-an-email-provider).
+history. Confirmations go to Mailpit by default. You can also use
+[Gmail](#gmail) or a [private SMTP server](#private-smtp).
 
 To understand the code, read the [technology and architecture guide](ARCHITECTURE.md).
 It maps the project folders and follows a rental from the React form to
@@ -104,7 +104,9 @@ npm run seed:books
 ```
 
 For confirmation emails, start the worker in that same second terminal
-and leave it running.
+and leave it running. `npm run dev` starts the website and API only.
+If you selected a real mailbox, [verify it and review pending jobs](#verify-and-switch-safely)
+before starting the worker.
 
 ```sh
 npm run dev:worker
@@ -114,7 +116,9 @@ npm run dev:worker
    Use a different email from the demo librarian account.
 2. Open a book, choose an available format, and select **Add to cart**.
 3. In your cart, select **Review checkout**, then **Confirm rental**.
-4. Open **My rentals** to see the order. Find the confirmation in [Mailpit](http://127.0.0.1:8025).
+4. Open **My rentals** to see the order. With the default settings, find the
+   confirmation in [Mailpit](http://127.0.0.1:8025). With Gmail or private
+   SMTP, check the inbox of the signed-in reader.
 
 You can rerun the seed commands with the same librarian credentials. Existing
 demo books and their stock are preserved.
@@ -155,13 +159,22 @@ PRIVATE_MAIL_FROM=
 
 ### Gmail
 
-1. Enable [Google 2-Step Verification](https://myaccount.google.com/signinoptions/two-step-verification).
-2. Create an [app password](https://myaccount.google.com/apppasswords) for
+**Who sends the email?** The Google account in `GMAIL_USER` sends it.
+
+**Who receives it?** The worker uses the email address on the reader's
+library account at checkout. To test delivery to yourself, sign in to the
+library with an address you control.
+
+1. Sign in to the Google account you want to send from. Check the full email
+   address under your profile picture, especially if you use multiple accounts.
+2. Enable [Google 2-Step Verification](https://myaccount.google.com/signinoptions/two-step-verification).
+3. Create an [app password](https://myaccount.google.com/apppasswords) for
    the library. Some accounts restrict this option. See
    [Google's app password guidance](https://support.google.com/accounts/answer/185833?hl=en).
-3. Enter your full address and the 16-character app password below.
-   Spaces between groups are removed automatically. Keep your normal Google
-   password out of the file.
+4. In the root `.env`, edit the three existing lines below. Replace the example
+   address with the **exact account that generated the app password**. Paste
+   the 16-character app password between the quotes. The app removes spaces
+   between groups automatically. Keep your normal Google password out of the file.
 
 ```dotenv
 MAIL_PROVIDER=gmail
@@ -169,27 +182,68 @@ GMAIL_USER=your-address@gmail.com
 GMAIL_APP_PASSWORD=""
 ```
 
-The Gmail profile uses `smtp.gmail.com` on port `465` with TLS and sends from
-`GMAIL_USER`. Changing your Google password revokes existing app passwords.
+The Gmail profile sets `smtp.gmail.com` and port `465` with TLS automatically.
+You can leave the private SMTP fields blank. Keep the password in `.env` and
+out of `.env.example`, Git, screenshots and chat.
 
 ### Verify and switch safely
 
-1. Stop the existing email worker with `Ctrl+C`. Check any pending demo
-   orders before enabling a real mailbox. **Pending jobs and retries use the
-   provider active when the worker picks them up.**
-2. Save the selected profile in `.env` and run `npm run mail:verify` from
-   the project root. This checks the connection and any configured login
-   without sending a message or processing the queue. It cannot confirm
-   sender permission or inbox delivery. See [Nodemailer verification](https://nodemailer.com/smtp).
-3. After verification succeeds, restart `npm run dev:worker`. Restart
-   `npm run dev` as well to reload the API settings. To return to local
-   testing, set `MAIL_PROVIDER=mailpit` and restart the processes.
+Stop any running email worker with `Ctrl+C`. Save the selected profile in
+`.env`, then run this command from the project root.
+
+```sh
+npm run mail:verify
+```
+
+For Gmail, look for this message.
+
+```text
+SMTP connection verified (gmail). No email was sent.
+```
+
+This checks the connection and login. You can stop here to leave queued
+messages untouched. [Nodemailer verification](https://nodemailer.com/smtp)
+does not send a test message or confirm inbox delivery.
+
+**Before starting the worker**, review any pending demo orders. The worker
+can send older confirmations and retries to their original recipients through
+the newly selected provider. If you need to test one email while leaving older
+jobs untouched, point both the API and worker at a separate test database.
+
+When you are ready to send, run both commands from the project root in
+separate terminals. Restart any process already running so it reads the
+updated settings.
+
+| Terminal | Command              | What to expect                                                                    |
+| -------- | -------------------- | --------------------------------------------------------------------------------- |
+| 1        | `npm run dev`        | The website and API start. Checkout saves the order and queues a confirmation.    |
+| 2        | `npm run dev:worker` | Look for `Rental email worker is running.` Leave this terminal open for delivery. |
+
+To return to local testing, stop the worker, set `MAIL_PROVIDER=mailpit`,
+start Mailpit and repeat the verification and startup steps.
 
 Existing installations can omit `MAIL_PROVIDER` or use `MAIL_PROVIDER=smtp`
 to keep the original `SMTP_*` and `MAIL_FROM` settings, including custom ports.
 Authenticated connections require TLS. Production rejects the Mailpit profile
 and requires authenticated SMTP. Supply production settings through the
 process environment.
+
+### Check a rental confirmation
+
+Open **My rentals** and select an existing order. If you need a new test
+order, check out once using a reader account you control. A demo checkout
+still reduces available stock. Use **Refresh email status** to check a pending
+confirmation without creating another rental.
+
+| What you see                                                            | What to check                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SMTP login failed` or Gmail `535 5.7.8`                                | Compare `GMAIL_USER` with the Google account that created the app password, letter by letter. One typo can cause this even with a valid password. If you changed your Google password, [generate a new app password](https://support.google.com/accounts/answer/185833?hl=en). Save `.env` and run `npm run mail:verify` again. |
+| Checkout returned `201` but the page still says the email is being sent | The API saved the rental. Check the second terminal for worker errors. A job with `PENDING` and zero attempts is still waiting for its first delivery attempt.                                                                                                                                                                  |
+| **Confirmation email sent** but the inbox is empty                      | The mail server accepted the message. Check the reader's inbox and spam folder. In Gmail, search for `in:anywhere subject:"Rental confirmation"` and the order ID.                                                                                                                                                              |
+| The page says the email could not be sent                               | The rental remains confirmed. Check the worker logs and verify the mailbox. A job marked `FAILED` has stopped retrying.                                                                                                                                                                                                         |
+
+See [how the email worker handles delivery and retries](ARCHITECTURE.md#5-deliver-the-receipt)
+for the full job lifecycle.
 
 ## Stop and reopen the app
 
@@ -219,9 +273,8 @@ confirmations. Run `npm ci` again when `package-lock.json` changes.
   exact browser address. Restart the app after changing `.env`.
 - **The catalog is empty.** Run both seed commands from step 5 while the API
   is running, then refresh the page.
-- **The rental is saved but no email appears.** Check the worker terminal,
-  verify the [selected provider](#verify-and-switch-safely) and check the
-  recipient inbox or Mailpit. The order is already saved.
+- **The rental is saved but no email appears.** Follow the
+  [confirmation troubleshooting steps](#check-a-rental-confirmation).
 
 ### Use an existing MongoDB service
 
