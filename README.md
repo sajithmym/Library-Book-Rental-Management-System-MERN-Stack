@@ -13,6 +13,16 @@ MongoDB and the confirmation email.
 Use these steps on Windows, macOS, or Linux. Run project commands from the
 folder that contains `package.json` and `compose.yaml`.
 
+<img width="1920" height="1080" alt="Screenshot from 2026-12-15 08-22-42" src="https://github.com/user-attachments/assets/b793f3ba-de31-4b6c-bda5-f681ead82393" /> <br/>
+
+<img width="1920" height="1080" alt="Screenshot from 2026-12-15 08-22-49" src="https://github.com/user-attachments/assets/2914a703-dd94-4dd5-bd21-1f3006291a41" /> <br/>
+
+<img width="1920" height="1080" alt="Screenshot from 2026-12-15 08-23-01" src="https://github.com/user-attachments/assets/a3b3212c-f25d-4ab3-ae08-6da9ec347941" /> <br/>
+
+<img width="1920" height="1080" alt="Screenshot from 2026-12-15 08-23-06" src="https://github.com/user-attachments/assets/9d2fc0c4-fdd8-4445-bc4f-e02acf051c20" /> <br/>
+
+<img width="1920" height="1080" alt="Screenshot from 2026-12-15 08-23-13" src="https://github.com/user-attachments/assets/fbd7cfad-bf0d-4027-b8f8-fd9bcf3f1776" /> <br/>
+
 ### 1. Install the tools and open the project
 
 - Git. [Install Git](https://git-scm.com/install/)
